@@ -102,6 +102,12 @@ fun GstiView(state: AppState, controller: GstiController) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
+                Image(
+                    painter = painterResource(R.drawable.safe_logo),
+                    contentDescription = null,
+                    modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp))
+                )
+                Spacer(Modifier.width(10.dp))
                 Text("Safe", color = indigo, fontWeight = FontWeight.Bold, fontSize = 24.sp,
                     modifier = Modifier.weight(1f))
                 if (mainPage) {

@@ -31,6 +31,10 @@ export function Metric({ icon: Icon, label, value, note, tone = 'blue' }) {
   return <div className="metric card"><div className={`metric-icon ${tone}`}><Icon size={19}/></div><div className="metric-label">{label}</div><div className="metric-value">{value}</div><div className="metric-note">{note}</div></div>;
 }
 
+export function SafeLogo() {
+  return <img className="brand-mark" src={`${import.meta.env.BASE_URL}safe-logo.png`} alt="" width="40" height="40" />;
+}
+
 export function Login({ onLogin, message }) {
   const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
   const [visible, setVisible] = useState(false); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
@@ -70,7 +74,7 @@ export function Login({ onLogin, message }) {
 
   const googleClientId = options?.google_client_id;
 
-  return <main className="login-page"><section className="login-story"><div className="login-brand"><span className="brand-mark">S</span><b>Safe<span>Bienestar universitario</span></b></div>
+  return <main className="login-page"><section className="login-story"><div className="login-brand"><SafeLogo/><b>Safe<span>Bienestar universitario</span></b></div>
     <div className="login-story-copy"><span className="eyebrow">EPIS · UNSA</span><h1>La información que necesitas.<br/>El cuidado que importa.</h1><p>Un espacio de trabajo para revisar evaluaciones, acompañar a participantes y dar seguimiento a las alertas del estudio.</p>
       <div className="login-form-list">{FORMS.map(f => <span key={f.code}>{f.label}</span>)}</div></div><div className="login-story-foot"><ShieldCheck size={17}/> Acceso de personal autorizado</div></section>
     <section className="login-side"><div className="login-card"><div className="login-lock"><LockKeyhole size={25}/></div><div className="eyebrow">TABLERO DE SEGUIMIENTO</div><h2>Bienvenido de nuevo</h2><p>Inicia sesión con tu cuenta del estudio.</p>

@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { Activity, Bell, ChevronRight, ClipboardList, HeartPulse, History, LayoutDashboard, LockKeyhole, LogOut, Menu, Plus, RefreshCw, ShieldCheck, UserPlus, Users } from 'lucide-react';
 import { createApi, dashboardSocketUrl } from './api';
 import { FORMS, clinicalRole, dateTime, enrollRole, errorText, roleLabel } from './domain';
-import { Badge, Button, Empty, ErrorBox, Evaluations, Login, Metric, ParticipantTable } from './components';
+import { Badge, Button, Empty, ErrorBox, Evaluations, Login, Metric, ParticipantTable, SafeLogo } from './components';
 import { AlertList, CreateParticipant, ParticipantModal, Team } from './views';
 import { AuditView } from './dashboard-data';
 import { StudyRequests } from './study-requests';
@@ -58,7 +58,7 @@ function App() {
  const participantsUnavailable=errors.some(x=>x.startsWith('Participantes:'));
  const formsUnavailable=errors.some(x=>x.startsWith('Evaluaciones:'));
  const participantProps={loading,unavailable:participantsUnavailable,rows:data.participants,priorities:data.alertSummary?.priorities,clinical,onSelect:setSelected,query,setQuery,filter,setFilter};
- return <div className="app-shell"><aside className={`sidebar ${menu?'sidebar-open':''}`}><div className="brand"><div className="brand-mark">S</div><div><div className="brand-title">Safe</div><div className="brand-sub">Bienestar · EPIS-UNSA</div></div></div><div className="side-label">SEGUIMIENTO</div>{nav.map(([id,label,Icon])=><button key={id} className={`nav ${page===id?'active':''}`} aria-current={page===id?'page':undefined} onClick={()=>{setPage(id);setMenu(false);}}><Icon size={18}/>{label}{id==='alerts'&&data.alertSummary?.active>0&&<span className="nav-count">{data.alertSummary.active}</span>}</button>)}
+ return <div className="app-shell"><aside className={`sidebar ${menu?'sidebar-open':''}`}><div className="brand"><SafeLogo/><div><div className="brand-title">Safe</div><div className="brand-sub">Bienestar · EPIS-UNSA</div></div></div><div className="side-label">SEGUIMIENTO</div>{nav.map(([id,label,Icon])=><button key={id} className={`nav ${page===id?'active':''}`} aria-current={page===id?'page':undefined} onClick={()=>{setPage(id);setMenu(false);}}><Icon size={18}/>{label}{id==='alerts'&&data.alertSummary?.active>0&&<span className="nav-count">{data.alertSummary.active}</span>}</button>)}
   <div className="sidebar-bottom"><div className="secure"><ShieldCheck size={17}/><span>Sesión autenticada<br/><b>{roleLabel(user.role)}</b></span></div><div className="user-row"><div className="avatar">{user.full_name.slice(0,2).toUpperCase()}</div><div><b>{user.full_name}</b><small>{user.email}</small></div></div><button className="nav logout" onClick={()=>logout()}><LogOut size={17}/>Cerrar sesión</button></div></aside>
  {menu&&<button type="button" className="mobile-scrim" aria-label="Cerrar navegación" onClick={()=>setMenu(false)}/>}
  <main className="main-area"><header className="topbar"><button className="mobile-menu" onClick={()=>setMenu(!menu)} aria-label="Abrir menú" aria-expanded={menu}><Menu/></button><div className="crumb">Safe <span>/</span><b>{title}</b></div><div className="top-actions"><span className="demo-pill"><span/>{clinical?live:'API conectada'}</span><button className="icon-button" aria-label="Actualizar datos" disabled={loading} onClick={reload}><RefreshCw size={18} className={loading?'spinning':''}/></button><div className="avatar">{user.full_name.slice(0,2).toUpperCase()}</div></div></header>
