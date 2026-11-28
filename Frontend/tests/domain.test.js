@@ -7,16 +7,13 @@ test('solo los cuatro instrumentos acordados aparecen en resultados', () => {
   const rows = ['PHQ9', 'SUS', 'EMA', 'GAD7', 'CSSRS_SCREEN', 'ULS6'].map(instrument_code => ({ instrument_code }));
   assert.deepEqual(selectedResponses(rows).map(r => r.instrument_code), ['PHQ9', 'GAD7', 'CSSRS_SCREEN', 'ULS6']);
 });
-test('prioridad usa solo alertas activas del participante y respeta acceso clínico', () => {
-  const alerts = [
-    { participant_code: 'P1', status: 'closed', severity: 'high' },
-    { participant_code: 'P1', status: 'acknowledged', severity: 'moderate' },
-    { participant_code: 'P2', status: 'open', severity: 'high' },
-  ];
-  assert.equal(participantPriority('P1', alerts, true).key, 'moderate');
-  assert.equal(participantPriority('P1', alerts, false).key, 'unknown');
-  assert.equal(participantPriority('P3', alerts, true).tone, 'neutral');
-  assert.equal(participantPriority('P3', alerts, true).key, 'none');
+test('prioridad usa el resumen del servidor y distingue falta de acceso o de datos', () => {
+  const priorities = { P1: 'moderate', P2: 'high' };
+  assert.equal(participantPriority('P1', priorities, true).key, 'moderate');
+  assert.equal(participantPriority('P1', priorities, false).key, 'unknown');
+  assert.equal(participantPriority('P3', priorities, true).tone, 'neutral');
+  assert.equal(participantPriority('P3', priorities, true).key, 'none');
+  assert.equal(participantPriority('P1', null, true).label, 'Prioridad sin consultar');
   assert.equal(clinicalRole('researcher'), false);
   assert.equal(clinicalRole('clinician'), true);
   assert.equal(enrollRole('clinician'), false);

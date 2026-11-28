@@ -11,7 +11,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-data class Registration(val deviceToken: String, val participantCode: String)
+data class MobileInstallation(val id: String, val previousToken: String?, val pendingParticipantCode: String?)
 data class EmaPrompt(
     val id: String,
     val instrument: String,
@@ -37,15 +37,43 @@ class GstiApi(private val server: String) {
         }
     }
 
-    suspend fun register(enrollmentCode: String): Registration {
-        val json = request("POST", "/devices/register", null, JSONObject().apply {
-            put("enrollment_code", enrollmentCode.trim())
-            put("kind", "smartphone")
+    suspend fun googleClientId(): String? {
+        val options = request("GET", "/auth/options", null)
+        return if (options.isNull("google_client_id")) null else options.getString("google_client_id")
+    }
+
+    suspend fun login(email: String, password: String, installation: MobileInstallation): Session =
+        authenticate("/login", installation, JSONObject().put("email", email.trim()).put("password", password))
+
+    suspend fun register(email: String, password: String, installation: MobileInstallation): Session =
+        authenticate("/register", installation.copy(previousToken = null, pendingParticipantCode = null),
+            JSONObject().put("email", email.trim()).put("password", password))
+
+    suspend fun loginWithGoogle(credential: GoogleCredential, installation: MobileInstallation): Session =
+        authenticate("/google", installation,
+            JSONObject().put("credential", credential.idToken).put("verifier", credential.verifier))
+
+    suspend fun logout(token: String) {
+        exchange("POST", "/mobile/auth/logout", token, null)
+    }
+
+    suspend fun checkPersonalSession(token: String) {
+        exchange("GET", "/mobile/auth/me", token, null)
+    }
+
+    private suspend fun authenticate(path: String, installation: MobileInstallation, credentials: JSONObject): Session {
+        val json = request("POST", "/mobile/auth$path", installation.previousToken, credentials.apply {
+            put("installation_id", installation.id)
+            put("pending_participant_code", installation.pendingParticipantCode)
             put("platform", "android-${android.os.Build.VERSION.RELEASE}")
             put("model", "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
             put("app_version", BuildConfig.VERSION_NAME)
         })
-        return Registration(json.getString("device_token"), json.getString("participant_code"))
+        return if (json.has("account_id")) {
+            Session(base, json.getString("session_token"), appAccountId = json.getString("account_id"))
+        } else {
+            Session(base, json.getString("device_token"), participantCode = json.getString("participant_code"))
+        }
     }
 
     suspend fun deviceMe(token: String): DeviceInfo {
@@ -124,6 +152,7 @@ class GstiApi(private val server: String) {
         val connection = (URL("$base/api/v1$path").openConnection() as HttpURLConnection)
         try {
             connection.requestMethod = method
+            connection.instanceFollowRedirects = false
             connection.connectTimeout = 12_000
             connection.readTimeout = 12_000
             connection.setRequestProperty("Accept", "application/json")
@@ -137,7 +166,7 @@ class GstiApi(private val server: String) {
             val result = (if (status in 200..299) connection.inputStream else connection.errorStream)
                 ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             if (status !in 200..299) {
-                val detail = runCatching { JSONObject(result).optString("detail") }.getOrNull()
+                val detail = runCatching { JSONObject(result).opt("detail") as? String }.getOrNull()
                 throw ApiException(status, detail?.takeIf { it.isNotBlank() } ?: "Error HTTP $status")
             }
             result

@@ -5,7 +5,7 @@ export class ApiError extends Error {
 export function createApi(token = '', onExpired = () => {}) {
   return async (path, { method = 'GET', body, signal } = {}) => {
     const response = await fetch(`${API_BASE}${path}`, {
-      method, signal,
+      method, signal, cache: 'no-store',
       headers: { Accept: 'application/json', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),

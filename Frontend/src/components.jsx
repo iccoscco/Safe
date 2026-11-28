@@ -2,6 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { ArrowRight, CheckCircle2, ChevronRight, ClipboardList, Download, Eye, EyeOff, LockKeyhole, RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
 import { createApi } from './api';
 import { FORMS, csvCell, errorText, participantPriority } from './domain';
+import { GoogleSignIn } from './GoogleSignIn';
 
 export function ErrorBox({ children }) { return children ? <div className="error-box" role="alert">{children}</div> : null; }
 export function Empty({ children }) { return <div className="empty">{children}</div>; }
@@ -33,24 +34,58 @@ export function Metric({ icon: Icon, label, value, note, tone = 'blue' }) {
 export function Login({ onLogin, message }) {
   const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
   const [visible, setVisible] = useState(false); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
-  async function submit(e) {
-    e.preventDefault(); setBusy(true); setError('');
+  const [options, setOptions] = useState(null);
+  const [optionsError, setOptionsError] = useState('');
+  const submitting = useRef(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    createApi()('/auth/options', { signal: controller.signal })
+      .then(setOptions)
+      .catch(error => {
+        if (!controller.signal.aborted) setOptionsError(errorText(error));
+      });
+    return () => controller.abort();
+  }, []);
+
+  async function signIn(path, body) {
+    if (submitting.current) return;
+    submitting.current = true; setBusy(true); setError('');
     try {
-      const token = await createApi()('/auth/login', { method: 'POST', body: { email: email.trim() === 'admin' ? 'admin@example.org' : email.trim(), password } });
+      const token = await createApi()(path, { method: 'POST', body });
       const user = await createApi(token.access_token)('/auth/me');
       if (!['admin','clinician','researcher'].includes(user.role)) throw new Error('Esta cuenta de servicio no tiene acceso al tablero de personal.');
       setPassword(''); onLogin({ token: token.access_token, user, expires: Date.now() + token.expires_in_minutes * 60000 });
-    } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      submitting.current = false; setBusy(false);
+    }
   }
+  function submit(event) {
+    event.preventDefault();
+    const username = email.trim();
+    signIn('/auth/login', { email: username === 'admin' ? 'admin@example.org' : username, password });
+  }
+
+  const googleClientId = options?.google_client_id;
+
   return <main className="login-page"><section className="login-story"><div className="login-brand"><span className="brand-mark">S</span><b>Safe<span>Bienestar universitario</span></b></div>
     <div className="login-story-copy"><span className="eyebrow">EPIS · UNSA</span><h1>La información que necesitas.<br/>El cuidado que importa.</h1><p>Un espacio de trabajo para revisar evaluaciones, acompañar a participantes y dar seguimiento a las alertas del estudio.</p>
       <div className="login-form-list">{FORMS.map(f => <span key={f.code}>{f.label}</span>)}</div></div><div className="login-story-foot"><ShieldCheck size={17}/> Acceso de personal autorizado</div></section>
-    <section className="login-side"><form className="login-card" onSubmit={submit}><div className="login-lock"><LockKeyhole size={25}/></div><div className="eyebrow">TABLERO DE SEGUIMIENTO</div><h2>Bienvenido de nuevo</h2><p>Inicia sesión con tu cuenta del estudio.</p>
-      {message && <div className="inline-note" role="status">{message}</div>}<ErrorBox>{error}</ErrorBox>
-      <Field label="Usuario" type="text" autoComplete="username" placeholder="admin" required value={email} onChange={e=>setEmail(e.target.value)} disabled={busy}/>
-      <label className="field"><span>Contraseña</span><div className="password-input"><input aria-label="Contraseña" type={visible ? 'text' : 'password'} autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)} disabled={busy}/><button type="button" aria-label={visible ? 'Ocultar contraseña' : 'Mostrar contraseña'} onClick={()=>setVisible(!visible)}>{visible ? <EyeOff size={18}/> : <Eye size={18}/>}</button></div></label>
-      <Button primary type="submit" disabled={busy}>{busy ? 'Verificando acceso…' : 'Iniciar sesión'}<ArrowRight size={17}/></Button>
-      <p className="login-help">Ingresa con tu usuario o con el correo de tu cuenta de personal.</p></form><p className="login-bottom">Safe · Sistema de seguimiento del estudio</p></section></main>;
+    <section className="login-side"><div className="login-card"><div className="login-lock"><LockKeyhole size={25}/></div><div className="eyebrow">TABLERO DE SEGUIMIENTO</div><h2>Bienvenido de nuevo</h2><p>Inicia sesión con tu cuenta del estudio.</p>
+      {message && <div className="inline-note" role="status">{message}</div>}<ErrorBox>{error || optionsError}</ErrorBox>
+      <form onSubmit={submit}>
+        <Field label="Correo o usuario" type="text" autoComplete="username" required value={email} onChange={e=>setEmail(e.target.value)} disabled={busy}/>
+        <label className="field"><span>Contraseña</span><div className="password-input"><input aria-label="Contraseña" type={visible ? 'text' : 'password'} autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)} disabled={busy}/><button type="button" aria-label={visible ? 'Ocultar contraseña' : 'Mostrar contraseña'} onClick={()=>setVisible(!visible)}>{visible ? <EyeOff size={18}/> : <Eye size={18}/>}</button></div></label>
+        <Button primary type="submit" disabled={busy}>{busy ? 'Verificando acceso…' : 'Iniciar sesión'}<ArrowRight size={17}/></Button>
+      </form>
+      <span className="sr-only" role="status">{busy ? 'Verificando acceso…' : ''}</span>
+      {googleClientId && <>
+        <div className="login-divider">o</div>
+        <GoogleSignIn clientId={googleClientId} disabled={busy} onCredential={body => signIn('/auth/google', body)}/>
+      </>}
+      </div><p className="login-bottom">Safe · Sistema de seguimiento del estudio</p></section></main>;
 }
 
 export function QuestionnaireModal({ document: q, onClose }) {
@@ -71,17 +106,17 @@ export function Evaluations({ forms, loading, onRefresh }) {
     {selected && <QuestionnaireModal document={selected} onClose={()=>setSelected(null)}/>}</>;
 }
 
-export function ParticipantTable({ rows, alerts, clinical, onSelect, query, setQuery, filter, setFilter, loading, unavailable }) {
+export function ParticipantTable({ rows, priorities, clinical, onSelect, query, setQuery, filter, setFilter, loading, unavailable }) {
   const visible = rows.filter(p => `${p.code} ${p.cohort || ''}`.toLowerCase().includes(query.toLowerCase()) &&
-    (filter === 'all' || participantPriority(p.code, alerts, clinical).key === filter));
+    (!priorities || filter === 'all' || participantPriority(p.code, priorities, clinical).key === filter));
   function exportCsv() {
-    const lines = [['Código','Cohorte','Semestre','Estado','Prioridad según alertas cargadas'], ...visible.map(p=>[p.code,p.cohort,p.semester,p.status,participantPriority(p.code,alerts,clinical).label])];
+    const lines = [['Código','Cohorte','Semestre','Estado','Prioridad de alertas activas'], ...visible.map(p=>[p.code,p.cohort,p.semester,p.status,participantPriority(p.code,priorities,clinical).label])];
     const url = URL.createObjectURL(new Blob(['\ufeff'+lines.map(r=>r.map(csvCell).join(',')).join('\n')], { type:'text/csv;charset=utf-8' }));
     const a = document.createElement('a'); a.href=url; a.download='safe-participantes.csv'; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   return <section className="card case-card"><div className="section-head"><div><h2>Participantes del estudio</h2><p>Códigos seudonimizados · datos recibidos de la API</p></div><Button onClick={exportCsv} disabled={!visible.length}><Download size={14}/>CSV</Button></div>
     <div className="toolbar page-toolbar"><div className="searchbox"><Search size={17}/><input aria-label="Buscar participante" placeholder="Buscar por código o cohorte…" value={query} onChange={e=>setQuery(e.target.value)}/></div>
-      {clinical && <select aria-label="Filtrar por alerta" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">Todas las alertas</option><option value="high">Alta</option><option value="moderate">Moderada</option><option value="low">Baja</option><option value="none">Sin alerta en esta vista</option></select>}</div>
-    <div className="table-wrap"><table><thead><tr><th>PARTICIPANTE</th><th>ALERTA EN ESTA VISTA</th><th>ESTADO</th><th/></tr></thead><tbody>{visible.map(p=>{const priority=participantPriority(p.code,alerts,clinical);return <tr key={p.code}><td><div className="person"><div className={`status-bar ${priority.tone}`}/><div><b>{p.code}</b><small>{p.cohort || 'Sin cohorte'}{p.semester ? ` · Semestre ${p.semester}` : ''}</small></div></div></td><td><Badge tone={priority.tone}>{priority.label}</Badge></td><td>{p.status==='withdrawn'?'Retirado':p.status==='active'?'Activo':'Inscrito'}</td><td><button className="view-btn" onClick={()=>onSelect(p.code)}>Ver ficha</button></td></tr>;})}</tbody></table></div>
+      {clinical && priorities && <select aria-label="Filtrar por alerta" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">Todas las alertas</option><option value="high">Alta</option><option value="moderate">Moderada</option><option value="low">Baja</option><option value="none">Sin alertas activas</option></select>}</div>
+    <div className="table-wrap"><table><thead><tr><th>PARTICIPANTE</th><th>PRIORIDAD</th><th>ESTADO</th><th/></tr></thead><tbody>{visible.map(p=>{const priority=participantPriority(p.code,priorities,clinical);return <tr key={p.code}><td><div className="person"><div className={`status-bar ${priority.tone}`}/><div><b>{p.code}</b><small>{p.cohort || 'Sin cohorte'}{p.semester ? ` · Semestre ${p.semester}` : ''}</small></div></div></td><td><Badge tone={priority.tone}>{priority.label}</Badge></td><td>{p.status==='withdrawn'?'Retirado':p.status==='active'?'Activo':'Inscrito'}</td><td><button className="view-btn" onClick={()=>onSelect(p.code)}>Ver ficha</button></td></tr>;})}</tbody></table></div>
     {!visible.length && <Empty>{loading ? 'Cargando participantes…' : unavailable ? 'No se pudo consultar el listado. Actualiza los datos para reintentar.' : 'No hay participantes que coincidan con la vista.'}</Empty>}<div className="table-foot">{unavailable ? 'Listado no disponible' : `${visible.length} participantes`} · Una ausencia de alertas no equivale a una evaluación clínica.</div></section>;
 }

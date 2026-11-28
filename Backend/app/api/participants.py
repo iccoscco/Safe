@@ -1,7 +1,10 @@
 """Enrolamiento, consulta y retiro de participantes (solo personal)."""
+import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,26 +14,30 @@ from app.catalog import INSTRUMENTS_BY_CODE
 from app.config import get_settings
 from app.db import get_session
 from app.models import (
-    Alert, Device, EmaPrompt, Participant, ParticipantIdentity, QuestionnaireResponse, SensorObservation, StaffUser,
+    Alert, Device, EmaPrompt, ItemResponse, ModelPrediction, Participant, ParticipantAccount, ParticipantIdentity,
+    QuestionnaireResponse, SensorObservation, StaffUser,
 )
 from app.schemas import (
-    DeviceOut, EmaPromptOut, EmaScheduleIn, EnrollmentOut, IdentityOut, ParticipantCreateIn, ParticipantOut,
-    ParticipantSummary, QuestionnaireOut, WithdrawIn,
+    DeviceOut, EmaPromptOut, EmaScheduleIn, EnrollmentOut, IdentityOut, ItemResponseOut, PageOut, ParticipantAccessIn,
+    ParticipantCreateIn, ParticipantOut, ParticipantSummary, PredictionOut, QuestionnaireOut, WithdrawIn,
 )
 from app.services import crypto
 from app.services.audit import audit
 from app.services.ema import build_schedule
-from app.services.security import new_enrollment_code, sha256_hex
+from app.services.security import hash_password, new_enrollment_code, sha256_hex
 
 router = APIRouter(prefix="/participants", tags=["participants"])
 
 ENROLL_TTL = timedelta(days=7)
 any_staff = require_roles("admin", "clinician", "researcher")
 enrollers = require_roles("admin", "researcher")
+clinical = require_roles("admin", "clinician")
+UPCOMING_EMA = ("scheduled", "delivered")
 
 
-async def get_participant(session: AsyncSession, code: str) -> Participant:
-    p = await session.scalar(select(Participant).where(Participant.code == code.upper()))
+async def get_participant(session: AsyncSession, code: str, *, lock: bool = False) -> Participant:
+    query = select(Participant).where(Participant.code == code.upper())
+    p = await session.scalar(query.with_for_update() if lock else query)
     if p is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Participante no encontrado")
     return p
@@ -43,6 +50,26 @@ def _issue_code(p: Participant) -> str:
     return code
 
 
+async def _save_app_access(
+    session: AsyncSession, p: Participant, access: ParticipantAccessIn, staff: StaffUser,
+) -> None:
+    email_hash = crypto.participant_email_hmac(access.email)
+    account = await session.get(ParticipantAccount, p.id)
+    if account is None:
+        account = ParticipantAccount(participant_id=p.id, email_hmac=email_hash)
+        session.add(account)
+    elif account.email_hmac != email_hash:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Usa el correo que ya se autorizó para este participante")
+    if access.password is not None:
+        account.password_hash = await run_in_threadpool(hash_password, access.password)
+    try:
+        await session.flush()
+    except IntegrityError:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Ese correo ya tiene acceso con otro participante") from None
+    audit(session, staff.id, "participant.app_access", "participant", p.code,
+          password_updated=access.password is not None)
+
+
 @router.post("", response_model=EnrollmentOut, status_code=201)
 async def enroll(
     body: ParticipantCreateIn,
@@ -52,7 +79,7 @@ async def enroll(
     p = Participant(consent_version=body.consent_version, cohort=body.cohort, age_band=body.age_band,
                     sex=body.sex, semester=body.semester, assent_at=body.assent_at,
                     guardian_consent_at=body.guardian_consent_at)
-    code = _issue_code(p)
+    code = _issue_code(p) if body.app_access is None else None
     session.add(p)
     await session.flush()
 
@@ -75,11 +102,29 @@ async def enroll(
         except IntegrityError:
             raise HTTPException(status.HTTP_409_CONFLICT, "Ese código de estudiante ya está inscrito") from None
 
+    if body.app_access is not None:
+        await _save_app_access(session, p, body.app_access, staff)
+
     audit(session, staff.id, "participant.enroll", "participant", p.code, with_identity=body.identity is not None)
     await session.commit()
     await session.refresh(p)
     return EnrollmentOut(participant=ParticipantOut.model_validate(p), enrollment_code=code,
                          enrollment_code_expires_at=p.enrollment_code_expires_at)
+
+
+@router.put("/{code}/app-access", status_code=204)
+async def configure_app_access(
+    code: str, body: ParticipantAccessIn, staff: StaffUser = Depends(enrollers),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    p = await get_participant(session, code, lock=True)
+    if p.status == "withdrawn":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Participante retirado")
+    await _save_app_access(session, p, body, staff)
+    p.enrollment_code_hash = None
+    p.enrollment_code_expires_at = None
+    await session.commit()
+    return Response(status_code=204)
 
 
 @router.get("", response_model=list[ParticipantOut])
@@ -122,9 +167,11 @@ async def participant_summary(
 async def regenerate_enrollment_code(
     code: str, staff: StaffUser = Depends(enrollers), session: AsyncSession = Depends(get_session),
 ) -> EnrollmentOut:
-    p = await get_participant(session, code)
+    p = await get_participant(session, code, lock=True)
     if p.status == "withdrawn":
         raise HTTPException(status.HTTP_409_CONFLICT, "Participante retirado")
+    if await session.get(ParticipantAccount, p.id) is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "El participante ya tiene acceso por cuenta")
     new_code = _issue_code(p)
     audit(session, staff.id, "participant.enrollment_code", "participant", p.code)
     await session.commit()
@@ -135,7 +182,7 @@ async def regenerate_enrollment_code(
 @router.get("/{code}/identity", response_model=IdentityOut)
 async def reveal_identity(
     code: str,
-    staff: StaffUser = Depends(require_roles("admin", "clinician")),
+    staff: StaffUser = Depends(clinical),
     session: AsyncSession = Depends(get_session),
 ) -> IdentityOut:
     """Solo para derivación. Cada consulta queda en la bitácora de auditoría."""
@@ -174,12 +221,61 @@ async def list_responses(
     return list((await session.scalars(q)).all())
 
 
+@router.get("/{code}/responses/{response_id}/items", response_model=list[ItemResponseOut])
+async def response_items(
+    code: str, response_id: uuid.UUID, staff: StaffUser = Depends(clinical),
+    session: AsyncSession = Depends(get_session),
+) -> list[ItemResponse]:
+    p = await get_participant(session, code)
+    response = await session.scalar(select(QuestionnaireResponse.id).where(
+        QuestionnaireResponse.id == response_id, QuestionnaireResponse.participant_id == p.id))
+    if response is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Respuesta no encontrada")
+    items = list((await session.scalars(select(ItemResponse).where(ItemResponse.response_id == response)
+                                        .order_by(ItemResponse.item_no))).all())
+    audit(session, staff.id, "questionnaire.items.view", "response", str(response))
+    await session.commit()
+    return items
+
+
+@router.get("/{code}/predictions", response_model=PageOut[PredictionOut])
+async def prediction_history(
+    code: str, page: int = Query(default=1, ge=1, le=2_000_000_000), size: int = Query(default=20, ge=1, le=100),
+    _: StaffUser = Depends(clinical), session: AsyncSession = Depends(get_session),
+) -> PageOut[PredictionOut]:
+    p = await get_participant(session, code)
+    condition = ModelPrediction.participant_id == p.id
+    total = await session.scalar(select(func.count()).select_from(ModelPrediction).where(condition))
+    rows = await session.scalars(select(ModelPrediction).where(condition)
+                                .order_by(ModelPrediction.week_start.desc(), ModelPrediction.created_at.desc(),
+                                          ModelPrediction.id.desc()).offset((page - 1) * size).limit(size))
+    return PageOut(items=[PredictionOut.model_validate(row) for row in rows], total=total)
+
+
+@router.get("/{code}/ema-schedule", response_model=PageOut[EmaPromptOut])
+async def ema_calendar(
+    code: str, view: Literal["upcoming", "all"] = "upcoming",
+    page: int = Query(default=1, ge=1, le=2_000_000_000), size: int = Query(default=20, ge=1, le=100),
+    _: StaffUser = Depends(any_staff), session: AsyncSession = Depends(get_session),
+) -> PageOut[EmaPromptOut]:
+    p = await get_participant(session, code)
+    conditions = [EmaPrompt.participant_id == p.id]
+    order = EmaPrompt.scheduled_at.desc()
+    if view == "upcoming":
+        conditions.extend([EmaPrompt.status.in_(UPCOMING_EMA), EmaPrompt.expires_at > datetime.now(UTC)])
+        order = EmaPrompt.scheduled_at.asc()
+    total = await session.scalar(select(func.count()).select_from(EmaPrompt).where(*conditions))
+    rows = await session.scalars(select(EmaPrompt).where(*conditions).order_by(order, EmaPrompt.id)
+                                .offset((page - 1) * size).limit(size))
+    return PageOut(items=[EmaPromptOut.model_validate(row) for row in rows], total=total)
+
+
 @router.post("/{code}/ema-schedule", response_model=list[EmaPromptOut], status_code=201)
 async def create_ema_schedule(
     code: str, body: EmaScheduleIn,
     staff: StaffUser = Depends(enrollers), session: AsyncSession = Depends(get_session),
 ) -> list[EmaPrompt]:
-    p = await get_participant(session, code)
+    p = await get_participant(session, code, lock=True)
     if p.status == "withdrawn":
         raise HTTPException(status.HTTP_409_CONFLICT, "Participante retirado")
     ins = INSTRUMENTS_BY_CODE.get(body.instrument)
@@ -202,13 +298,33 @@ async def create_ema_schedule(
     return prompts
 
 
+@router.post("/{code}/ema-schedule/{prompt_id}/cancel", response_model=EmaPromptOut)
+async def cancel_ema_prompt(
+    code: str, prompt_id: uuid.UUID, staff: StaffUser = Depends(enrollers),
+    session: AsyncSession = Depends(get_session),
+) -> EmaPrompt:
+    p = await get_participant(session, code)
+    prompt = await session.scalar(select(EmaPrompt).where(EmaPrompt.id == prompt_id, EmaPrompt.participant_id == p.id)
+                                  .with_for_update())
+    if prompt is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Aviso no encontrado")
+    if prompt.status == "cancelled":
+        return prompt
+    if prompt.status not in UPCOMING_EMA or prompt.expires_at <= datetime.now(UTC):
+        raise HTTPException(status.HTTP_409_CONFLICT, "El aviso ya no está vigente")
+    prompt.status = "cancelled"
+    audit(session, staff.id, "ema.cancel", "participant", p.code, prompt_id=str(prompt.id))
+    await session.commit()
+    return prompt
+
+
 @router.post("/{code}/withdraw", status_code=204)
 async def withdraw(
     code: str, body: WithdrawIn,
     staff: StaffUser = Depends(require_roles("admin")), session: AsyncSession = Depends(get_session),
 ) -> Response:
     """Retiro del consentimiento. purge_data borra todo lo del participante (irreversible)."""
-    p = await get_participant(session, code)
+    p = await get_participant(session, code, lock=True)
     now = datetime.now(UTC)
     if body.purge_data:
         audit(session, staff.id, "participant.purge", "participant", p.code, reason=body.reason)
@@ -225,6 +341,7 @@ async def withdraw(
                               .values(status="cancelled"))
         if body.purge_identity:
             await session.execute(delete(ParticipantIdentity).where(ParticipantIdentity.participant_id == p.id))
+            await session.execute(delete(ParticipantAccount).where(ParticipantAccount.participant_id == p.id))
         audit(session, staff.id, "participant.withdraw", "participant", p.code,
               purge_identity=body.purge_identity, reason=body.reason)
     await session.commit()

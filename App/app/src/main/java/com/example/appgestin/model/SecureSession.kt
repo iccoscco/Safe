@@ -5,13 +5,19 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONObject
 
-data class Session(val server: String, val token: String, val participantCode: String)
+data class Session(
+    val server: String,
+    val token: String,
+    val participantCode: String? = null,
+    val appAccountId: String? = null,
+)
 
 class SecureSession(context: Context) {
     private val preferences = context.getSharedPreferences("gsti_session", Context.MODE_PRIVATE)
@@ -19,10 +25,19 @@ class SecureSession(context: Context) {
     private val alias = "gsti_device_session_v1"
 
     fun save(session: Session) {
+        if (session.appAccountId != null) {
+            val personal = JSONObject().put("server", session.server).put("token", session.token)
+                .put("account_id", session.appAccountId)
+            preferences.edit().putString("personal_session", encrypt(personal.toString()))
+                .remove("account_session").apply()
+            return
+        }
         preferences.edit()
             .putString("server", session.server)
             .putString("participant_code", session.participantCode)
             .putString("token", encrypt(session.token))
+            .putBoolean("account_session", true)
+            .remove("personal_session")
             .apply()
     }
 
@@ -32,6 +47,49 @@ class SecureSession(context: Context) {
         val token = preferences.getString("token", null) ?: return null
         return Session(server, decrypt(token), code)
     }
+
+    fun activeAccountSession(server: String): Session? {
+        val personal = preferences.getString("personal_session", null)
+        if (personal != null) {
+            val json = JSONObject(decrypt(personal))
+            return Session(json.getString("server"), json.getString("token"),
+                appAccountId = json.getString("account_id")).takeIf { it.server == server }
+        }
+        return if (preferences.getBoolean("account_session", false)) load()?.takeIf { it.server == server } else null
+    }
+
+    fun participantCode(server: String): String? =
+        preferences.getString("participant_code", null).takeIf { preferences.getString("server", null) == server }
+
+    fun installationId(): String = preferences.getString("installation_id", null) ?: UUID.randomUUID().toString().also {
+        preferences.edit().putString("installation_id", it).apply()
+    }
+
+    fun signOut(session: Session) {
+        val edit = preferences.edit()
+        if (session.appAccountId != null) edit.remove("personal_session")
+        else edit.remove("token").remove("account_session")
+        edit.apply()
+    }
+
+    fun hasPendingStudyData(): Boolean = preferences.contains("pending_payload") ||
+        preferences.contains("pending_sensor_payload")
+
+    fun studyOption(session: Session, option: String): Boolean =
+        preferences.getBoolean(studyKey(session, option), false)
+
+    fun setStudyOption(session: Session, option: String, enabled: Boolean) {
+        preferences.edit().putBoolean(studyKey(session, option), enabled).apply()
+    }
+
+    fun remindedPrompts(session: Session): Set<String> =
+        preferences.getStringSet(studyKey(session, "ema_notified"), emptySet()).orEmpty()
+
+    fun setRemindedPrompts(session: Session, prompts: Set<String>) {
+        preferences.edit().putStringSet(studyKey(session, "ema_notified"), prompts).apply()
+    }
+
+    private fun studyKey(session: Session, key: String) = "$key:${session.server}:${requireNotNull(session.participantCode)}"
 
     fun pendingPayload(): String? = preferences.getString("pending_payload", null)?.let(::decrypt)
 
@@ -52,21 +110,26 @@ class SecureSession(context: Context) {
         preferences.edit().putString("questionnaire_catalog", encrypt(json)).apply()
     }
 
-    fun loadProfile(): LocalProfile = runCatching {
-        val saved = profilePreferences.getString("profile", null) ?: return LocalProfile()
-        val json = JSONObject(decrypt(saved))
-        LocalProfile(json.optString("name", "Admin"), json.optString("email"),
-            json.optString("bio"), json.optString("photo").takeIf { it.isNotBlank() })
-    }.getOrDefault(LocalProfile())
-
-    fun saveProfile(profile: LocalProfile) {
-        val json = JSONObject().put("name", profile.name).put("email", profile.email)
-            .put("bio", profile.bio).put("photo", profile.photoPath.orEmpty())
-        profilePreferences.edit().putString("profile", encrypt(json.toString())).apply()
+    fun loadProfile(accountId: String? = null): LocalProfile {
+        val default = if (accountId == null) LocalProfile() else LocalProfile(name = "")
+        return runCatching {
+            val saved = profilePreferences.getString(profileKey(accountId), null) ?: return default
+            val json = JSONObject(decrypt(saved))
+            LocalProfile(json.optString("name", default.name), json.optString("email"),
+                json.optString("bio"), json.optString("photo").takeIf { it.isNotBlank() })
+        }.getOrDefault(default)
     }
 
-    fun clear() {
-        preferences.edit().clear().apply()
+    fun saveProfile(profile: LocalProfile, accountId: String? = null) {
+        val json = JSONObject().put("name", profile.name).put("email", profile.email)
+            .put("bio", profile.bio).put("photo", profile.photoPath.orEmpty())
+        profilePreferences.edit().putString(profileKey(accountId), encrypt(json.toString())).apply()
+    }
+
+    private fun profileKey(accountId: String?): String = accountId?.let { "profile_$it" } ?: "profile"
+
+    fun clearProfile() {
+        profilePreferences.edit().remove("profile").apply()
     }
 
     private fun key(): SecretKey {

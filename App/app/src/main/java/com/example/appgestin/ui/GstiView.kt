@@ -1,8 +1,13 @@
 package com.example.appgestin.ui
 
+import android.Manifest
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.LocalActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
@@ -38,10 +43,11 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.appgestin.BuildConfig
+import com.example.appgestin.R
 import com.example.appgestin.controller.AppState
 import com.example.appgestin.controller.GstiController
 import com.example.appgestin.controller.Page
@@ -67,6 +73,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.core.content.ContextCompat
+import android.content.pm.PackageManager
 
 private val ink = Color(0xFF122343)
 private val muted = Color(0xFF61718B)
@@ -77,11 +85,12 @@ private val glassShape = RoundedCornerShape(26.dp)
 @Composable
 fun GstiView(state: AppState, controller: GstiController) {
     var chatOpen by rememberSaveable { mutableStateOf(false) }
-    val mainPage = state.page !in listOf(Page.Login, Page.Enroll)
-    LaunchedEffect(state.page) { if (state.page == Page.Login) chatOpen = false }
-    BackHandler(state.page == Page.Enroll || mainPage && (chatOpen || state.page != Page.Home)) {
+    val activity = LocalActivity.current
+    val mainPage = state.page != Page.Login && state.page != Page.Register
+    LaunchedEffect(state.page) { if (!mainPage || state.page == Page.CheckIn) chatOpen = false }
+    BackHandler(state.page == Page.Register || mainPage && (chatOpen || state.page != Page.Home)) {
         chatOpen = false
-        if (state.page == Page.Enroll) controller.closeEnrollment() else controller.goHome()
+        if (state.page == Page.Register) controller.showLogin() else controller.goHome()
     }
     Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFFF9FCFF), Color(0xFFE4F2FF))))) {
         Canvas(Modifier.fillMaxSize()) {
@@ -94,13 +103,6 @@ fun GstiView(state: AppState, controller: GstiController) {
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("Safe", color = indigo, fontWeight = FontWeight.Bold, fontSize = 24.sp,
                     modifier = Modifier.weight(1f))
-                if (state.page == Page.Enroll) {
-                    TextButton(onClick = controller::closeEnrollment) { Text("Volver", fontSize = 12.sp) }
-                } else {
-                    TextButton(onClick = { chatOpen = false; controller.showEnrollment() }) {
-                        Text("Vincular", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
                 if (mainPage) {
                     Spacer(Modifier.width(8.dp))
                     ProfileAvatar(state.profile, 38, { chatOpen = false; controller.showSettings() })
@@ -114,17 +116,22 @@ fun GstiView(state: AppState, controller: GstiController) {
                     if (chatOpen && mainPage) {
                         ChatPage { chatOpen = false; controller.showResources() }
                     } else when (state.page) {
-                        Page.Login -> LoginPage(state.busy, state.error, state.notice, controller::login)
-                        Page.Enroll -> EnrollPage(state.busy, state.error, controller::register)
+                        Page.Login, Page.Register -> AccountPage(
+                            creating = state.page == Page.Register,
+                            busy = state.busy,
+                            error = state.error,
+                            onSubmit = if (state.page == Page.Register) controller::register else controller::login,
+                            onGoogle = activity?.let { { controller.loginWithGoogle(it) } },
+                            onChangeMode = if (state.page == Page.Register) controller::showLogin else controller::showRegistration,
+                        )
                         Page.Home -> HomeScreen(state, controller) { chatOpen = true }
                         Page.Study -> CatalogScreen(state, controller::openQuestionnaire, controller::showStudy)
                         Page.Questionnaire -> QuestionnairePage(state.selectedQuestionnaire, state.busy,
-                            state.error, controller::submitQuestionnaire, controller::showResources,
+                            state.error, state.studyParticipant, controller::submitQuestionnaire, controller::showResources,
                             { uiScope.launch { pageScroll.animateScrollTo(0) } })
-                        Page.CheckIn -> CheckInPage(state.selectedPrompt, state.busy, state.error,
+                        Page.CheckIn -> CheckInPage(state.selectedPrompt, state.busy, state.error, state.studyParticipant,
                             controller::submitCheckIn, controller::showResources)
-                        Page.Health -> HealthPage(state.healthAvailable, state.hasPendingSensorBatch,
-                            state.busy, state.error, state.notice, state.preview, controller::syncHealth)
+                        Page.Health -> HealthPage(state, controller)
                         Page.Resources -> {
                             if (state.error != null) Message(state.error)
                             if (state.notice != null) Message(state.notice, true)
@@ -250,18 +257,22 @@ private fun Message(text: String, good: Boolean = false) {
 
 @Composable
 private fun HomeScreen(state: AppState, c: GstiController, onChat: () -> Unit) {
-    Heading("Hola, ${state.profile.name.substringBefore(' ')}", "¿Cómo te sientes hoy?")
+    val firstName = state.profile.name.substringBefore(' ')
+    Heading(if (firstName.isBlank()) "Hola" else "Hola, $firstName", "¿Cómo te sientes hoy?")
     Glass(Modifier.fillMaxWidth()) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Check-in diario", color=ink,fontSize=22.sp,fontWeight=FontWeight.Bold)
-                    Text("Tómate un momento para conectar contigo y registrar cómo te sientes hoy.",color=muted,fontSize=13.sp,lineHeight=20.sp,modifier=Modifier.padding(top=8.dp))
+                    Text(if (state.studyParticipant) "Tómate un momento para registrar cómo te sientes hoy."
+                        else "Tómate un momento para reflexionar sobre cómo te sientes hoy.",
+                        color=muted,fontSize=13.sp,lineHeight=20.sp,modifier=Modifier.padding(top=8.dp))
                 }
                 Spacer(Modifier.width(12.dp)); IconTile("form", 54)
             }
             Spacer(Modifier.height(18.dp))
-            MainButton("Registrar mi estado de ánimo", !state.hasPendingResponse) {c.openCheckIn(null)}
+            MainButton(if (state.studyParticipant) "Registrar mi estado de ánimo" else "Hacer mi check-in",
+                !state.hasPendingResponse) {c.openCheckIn(null)}
         }
     }
     if(state.notice!=null) Message(state.notice,true)
@@ -284,11 +295,15 @@ private fun HomeScreen(state: AppState, c: GstiController, onChat: () -> Unit) {
     }
     Spacer(Modifier.height(16.dp))
     Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-        SoftAction("Datos de salud",Modifier.weight(1f),c::showHealth)
+        if (state.studyParticipant) SoftAction("Datos de salud",Modifier.weight(1f),c::showHealth)
         SoftAction("Recursos de ayuda",Modifier.weight(1f),c::showResources)
     }
-    TextButton(onClick=c::refresh,enabled=!state.busy && !state.preview) {
-        Text(if(state.busy) "Actualizando…" else "Actualizar avisos y conexión")
+    TextButton(onClick=c::refresh,enabled=!state.busy) {
+        Text(when {
+            state.busy -> "Actualizando…"
+            state.studyParticipant -> "Actualizar avisos y conexión"
+            else -> "Actualizar cuestionarios"
+        })
     }
     if(state.prompts.isNotEmpty()) {
         Spacer(Modifier.height(22.dp)); Text("Tus avisos",color=ink,fontSize=18.sp,fontWeight=FontWeight.Bold)
@@ -314,7 +329,9 @@ private fun QuickCard(title:String,description:String,icon:String,modifier:Modif
 
 @Composable
 private fun CatalogScreen(state:AppState,onOpen:(String)->Unit,onRefresh:()->Unit) {
-    Heading("Cuestionarios","Herramientas breves para conocer cómo te sientes. Responde cuando te lo indique el equipo.")
+    Heading("Cuestionarios", if (state.studyParticipant)
+        "Herramientas breves para conocer cómo te sientes. Responde cuando te lo indique el equipo."
+        else "Ejercicios de reflexión. Las respuestas se descartan al finalizar.")
     Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
         Text(if(state.catalogFromServer) "Preguntas del backend" else "Preguntas guardadas en el teléfono",
             color=muted,fontSize=11.sp,modifier=Modifier.weight(1f))
@@ -356,7 +373,8 @@ private fun CatalogScreen(state:AppState,onOpen:(String)->Unit,onRefresh:()->Uni
 }
 
 @Composable
-private fun QuestionnairePage(q:Questionnaire?,busy:Boolean,error:String?,onSubmit:(List<Int>,String)->Unit,onResources:()->Unit,onStepChanged:()->Unit) {
+private fun QuestionnairePage(q:Questionnaire?,busy:Boolean,error:String?,studyParticipant:Boolean,
+    onSubmit:(List<Int>,String)->Unit,onResources:()->Unit,onStepChanged:()->Unit) {
     if(q==null)return
     var index by rememberSaveable(q.code,q.version){mutableIntStateOf(0)}
     var answers by rememberSaveable(q.code,q.version){mutableStateOf(List(q.items.size){-1})}
@@ -412,7 +430,9 @@ private fun QuestionnairePage(q:Questionnaire?,busy:Boolean,error:String?,onSubm
             }
         }
     } else TextButton(onClick=onResources){Text("Necesito apoyo ahora")}
-    Text("Este cuestionario no da un diagnóstico. El equipo revisa las respuestas, pero no necesariamente de inmediato.",color=muted,fontSize=11.sp,lineHeight=16.sp)
+    Text(if (studyParticipant) "Este cuestionario no da un diagnóstico. El equipo revisa las respuestas, pero no necesariamente de inmediato."
+        else "Este cuestionario es un ejercicio de reflexión. Las respuestas se descartan al finalizar.",
+        color=muted,fontSize=11.sp,lineHeight=16.sp)
     Text(q.attribution,color=muted,fontSize=10.sp,lineHeight=15.sp,modifier=Modifier.padding(top=12.dp))
 }
 
@@ -459,8 +479,14 @@ private fun Bubble(text:String,user:Boolean) {
 }
 
 @Composable
-private fun HealthPage(available:Boolean,pending:Boolean,busy:Boolean,error:String?,notice:String?,preview:Boolean,onSync:()->Unit) {
-    val launcher=rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()){granted->if(granted.containsAll(HealthConnectCollector.permissions))onSync()}
+private fun HealthPage(state: AppState, controller: GstiController) {
+    val launcher = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
+        if (granted.containsAll(HealthConnectCollector.permissions)) controller.syncHealth()
+        else controller.healthPermissionDenied()
+    }
+    val automaticAccess = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) {
+        controller.setAutomaticHealthEnabled(true)
+    }
     Heading("Conecta tus\ndatos de salud","Sincroniza tu información desde Health Connect cuando tú lo decidas.")
     Glass(Modifier.fillMaxWidth()) {
         Row(verticalAlignment=Alignment.CenterVertically) {
@@ -479,18 +505,24 @@ private fun HealthPage(available:Boolean,pending:Boolean,busy:Boolean,error:Stri
         }
     }
     Spacer(Modifier.height(22.dp))
-    MainButton(if(busy)"Sincronizando…" else "Autorizar y sincronizar",!busy && (preview || available)) {
-        if(!preview){if(pending)onSync() else launcher.launch(HealthConnectCollector.permissions)}
+    MainButton(if (state.busy) "Sincronizando…" else "Autorizar y sincronizar",
+        !state.busy && (state.hasPendingSensorBatch || state.healthAvailable)) {
+        if (state.hasPendingSensorBatch) controller.syncHealth()
+        else launcher.launch(HealthConnectCollector.permissions)
     }
-    if(preview)Text("Demostración: la sincronización está desactivada.",color=muted,fontSize=11.sp,modifier=Modifier.padding(top=10.dp))
-    if(!preview && !available)Message("Health Connect no está disponible en este dispositivo.")
-    if(pending)Message("Hay un lote pendiente de envío.")
-    if(error!=null)Message(error)
-    if(notice!=null)Message(notice,true)
+    if (!state.healthAvailable) Message("Health Connect no está disponible en este dispositivo.")
+    if (state.hasPendingSensorBatch) Message("Hay un lote pendiente de envío.")
+    if (state.error != null) Message(state.error)
+    if (state.notice != null) Message(state.notice, true)
     Spacer(Modifier.height(18.dp))
-    Glass(Modifier.fillMaxWidth()) {
-        Column {Text("Sincronización manual",color=ink,fontSize=17.sp,fontWeight=FontWeight.Bold)
-            Text("Tú eliges cuándo enviar los datos al estudio. Puedes retirar los permisos desde Health Connect. No hay lectura en segundo plano.",color=muted,fontSize=12.sp,lineHeight=19.sp,modifier=Modifier.padding(top=8.dp))}
+    if (state.automaticHealthAvailable) {
+        StudyToggle("Sincronización automática", "Con tu permiso, Safe envía pasos, sueño y pulso al estudio en segundo plano.",
+            state.automaticHealthEnabled, !state.busy) { enabled ->
+            if (enabled) automaticAccess.launch(HealthConnectCollector.backgroundPermissions)
+            else controller.setAutomaticHealthEnabled(false)
+        }
+    } else if (state.healthAvailable) {
+        Text("Este dispositivo permite la sincronización manual.", color = muted, fontSize = 12.sp)
     }
 }
 
@@ -533,43 +565,7 @@ private fun ResourceCard(icon:String,title:String,description:String,tag:String)
 }
 
 @Composable
-private fun EnrollPage(busy: Boolean, error: String?, register: (String, String) -> Unit) {
-    var server by rememberSaveable {
-        mutableStateOf(if (BuildConfig.DEBUG) "http://10.0.2.2:8000" else "")
-    }
-    var code by rememberSaveable { mutableStateOf("") }
-    Text("Empecemos con calma.", color = ink, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-    Text("Ingresa el código que te entregó el equipo del estudio para vincular este teléfono.",
-        color = muted, fontSize = 15.sp, lineHeight = 22.sp)
-    Spacer(Modifier.height(27.dp))
-    Glass(Modifier.fillMaxWidth()) {
-        Column {
-            Text("Vincular dispositivo", color = ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(15.dp))
-            OutlinedTextField(code, { code = it.uppercase() }, modifier = Modifier.fillMaxWidth(),
-                label = { Text("Código de enrolamiento") }, placeholder = { Text("K7QM-2XRP") },
-                singleLine = true, shape = RoundedCornerShape(16.dp))
-            Spacer(Modifier.height(12.dp))
-            OutlinedTextField(server, { server = it }, modifier = Modifier.fillMaxWidth(),
-                label = { Text("Dirección del servidor") }, singleLine = true,
-                shape = RoundedCornerShape(16.dp))
-            Text("En el emulador de desarrollo usa 10.0.2.2:8000. En un teléfono real necesitas la dirección HTTPS del servidor.",
-                color = muted, fontSize = 11.sp, lineHeight = 16.sp,
-                modifier = Modifier.padding(top = 9.dp))
-            if (error != null) Message(error)
-            Spacer(Modifier.height(18.dp))
-            MainButton(if (busy) "Conectando…" else "Vincular teléfono", !busy && code.isNotBlank()) {
-                register(server, code)
-            }
-        }
-    }
-    Spacer(Modifier.height(20.dp))
-    Text("Tus datos del estudio se identifican con un seudónimo.", color = muted,
-        fontSize = 12.sp)
-}
-
-@Composable
-private fun CheckInPage(prompt: EmaPrompt?, busy: Boolean, error: String?,
+private fun CheckInPage(prompt: EmaPrompt?, busy: Boolean, error: String?, studyParticipant: Boolean,
     onSubmit: (List<Int>, String) -> Unit, onResources: () -> Unit) {
     var mood by rememberSaveable(prompt?.id) { mutableIntStateOf(5) }
     var stress by rememberSaveable(prompt?.id) { mutableIntStateOf(5) }
@@ -579,6 +575,7 @@ private fun CheckInPage(prompt: EmaPrompt?, busy: Boolean, error: String?,
     Text("Check-in diario", color = ink, fontSize = 30.sp, fontWeight = FontWeight.Bold)
     Text("Responde según cómo te sientes ahora. No hay respuestas correctas.",
         color = muted, fontSize = 14.sp, lineHeight = 20.sp)
+    if (!studyParticipant) Text("Las respuestas se descartan al finalizar.", color = muted, fontSize = 12.sp)
     Spacer(Modifier.height(23.dp))
     Glass(Modifier.fillMaxWidth()) {
         Column {
@@ -592,7 +589,11 @@ private fun CheckInPage(prompt: EmaPrompt?, busy: Boolean, error: String?,
             Text("Cada escala va de 0 a 10.", color = muted, fontSize = 12.sp)
             if (error != null) Message(error)
             Spacer(Modifier.height(16.dp))
-            MainButton(if (busy) "Enviando…" else "Enviar respuestas", !busy) {
+            MainButton(when {
+                busy -> "Enviando…"
+                studyParticipant -> "Enviar respuestas"
+                else -> "Finalizar"
+            }, !busy) {
                 onSubmit(listOf(mood, stress, loneliness, sleep), startedAt)
             }
         }
@@ -617,48 +618,79 @@ private fun Scale(title: String, low: String, high: String, value: Int, change: 
 }
 
 @Composable
-private fun LoginPage(busy: Boolean, error: String?, notice: String?, onLogin: (String, String) -> Unit) {
-    var username by rememberSaveable { mutableStateOf("") }
+private fun AccountPage(creating: Boolean, busy: Boolean, error: String?, onSubmit: (String, String) -> Unit,
+    onGoogle: (() -> Unit)?, onChangeMode: () -> Unit) {
+    var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var confirmation by remember { mutableStateOf("") }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
+    val mismatch = creating && confirmation.isNotEmpty() && confirmation != password
+    val passwordValid = if (creating) password.length >= 12 && confirmation == password else password.isNotEmpty()
+    val canSubmit = !busy && email.isNotBlank() && passwordValid
+    val submit = { if (canSubmit) { keyboard?.hide(); onSubmit(email, password) } }
     Spacer(Modifier.height(26.dp))
     IconTile("heart", 66)
     Spacer(Modifier.height(24.dp))
     Heading("Bienvenido a Safe", "Un espacio para conectar contigo y cuidar tu bienestar.")
     Glass(Modifier.fillMaxWidth()) {
         Column {
-            Text("Iniciar sesión", color = ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-            Text("Ingresa tus datos para continuar.", color = muted, fontSize = 13.sp,
-                modifier = Modifier.padding(top = 7.dp, bottom = 20.dp))
-            OutlinedTextField(username, { username = it }, enabled = !busy,
-                modifier = Modifier.fillMaxWidth(), label = { Text("Usuario") },
+            Text(if (creating) "Crea tu cuenta" else "Iniciar sesión", color = ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(18.dp))
+            OutlinedTextField(email, { email = it.take(254) }, enabled = !busy,
+                modifier = Modifier.fillMaxWidth(), label = { Text("Correo electrónico") },
                 leadingIcon = { SafeIcon("profile") }, singleLine = true, shape = RoundedCornerShape(18.dp),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next))
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next))
             Spacer(Modifier.height(14.dp))
-            OutlinedTextField(password, { password = it }, enabled = !busy,
+            OutlinedTextField(password, { password = it.take(128) }, enabled = !busy,
                 modifier = Modifier.fillMaxWidth(), label = { Text("Contraseña") }, singleLine = true,
                 shape = RoundedCornerShape(18.dp),
                 visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = {
-                    keyboard?.hide(); if (username.isNotBlank() && password.isNotEmpty()) onLogin(username, password)
-                }), trailingIcon = {
-                    TextButton(onClick = { passwordVisible = !passwordVisible }) {
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password,
+                    imeAction = if (creating) ImeAction.Next else ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submit() }), trailingIcon = {
+                    TextButton(onClick = { passwordVisible = !passwordVisible }, enabled = !busy) {
                         Text(if (passwordVisible) "Ocultar" else "Mostrar", fontSize = 11.sp)
                     }
-                })
+                }, supportingText = if (creating) { { Text("Usa al menos 12 caracteres.") } } else null)
+            if (creating) {
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(confirmation, { confirmation = it.take(128) }, enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(), label = { Text("Confirma tu contraseña") }, singleLine = true,
+                    shape = RoundedCornerShape(18.dp), isError = mismatch,
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    supportingText = if (mismatch) { { Text("Las contraseñas deben coincidir.") } } else null)
+            }
             if (error != null) Message(error)
-            if (notice != null) Message(notice, true)
             Spacer(Modifier.height(22.dp))
-            MainButton(if (busy) "Ingresando…" else "Entrar", !busy && username.isNotBlank() && password.isNotEmpty()) {
-                keyboard?.hide(); onLogin(username, password)
+            MainButton(when {
+                busy -> "Un momento…"
+                creating -> "Crear cuenta"
+                else -> "Iniciar sesión"
+            }, canSubmit, submit)
+            Row(Modifier.fillMaxWidth().padding(vertical = 13.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                HorizontalDivider(Modifier.weight(1f), color = Color(0xFFD6E3F0))
+                Text("o", color = muted, fontSize = 12.sp)
+                HorizontalDivider(Modifier.weight(1f), color = Color(0xFFD6E3F0))
+            }
+            OutlinedButton(onClick = { keyboard?.hide(); onGoogle?.invoke() }, enabled = !busy && onGoogle != null,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = CircleShape,
+                border = BorderStroke(1.dp, Color(0xFF747775)),
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White, contentColor = Color(0xFF1F1F1F))) {
+                Image(painterResource(R.drawable.google_sign_in_mark), contentDescription = null,
+                    modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("Acceder con Google", fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
         }
     }
-    Spacer(Modifier.height(22.dp))
-    Text("Tu bienestar, un paso a la vez.", color = muted, fontSize = 13.sp,
-        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+    TextButton(onClick = { keyboard?.hide(); onChangeMode() }, enabled = !busy,
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Text(if (creating) "Volver a iniciar sesión" else "Crear cuenta")
+    }
 }
 
 @Composable
@@ -674,7 +706,7 @@ private fun ProfileAvatar(profile: LocalProfile, size: Int, onClick: () -> Unit)
         .semantics { contentDescription = "Foto de perfil" }, contentAlignment = Alignment.Center) {
         if (photo != null) Image(photo!!, contentDescription = null, contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize())
-        else Text(profile.name.take(1).uppercase(), color = indigo, fontWeight = FontWeight.Bold, fontSize = (size * .4f).sp)
+        else Text(profile.name.take(1).ifBlank { "S" }.uppercase(), color = indigo, fontWeight = FontWeight.Bold, fontSize = (size * .4f).sp)
     }
 }
 
@@ -711,9 +743,11 @@ private fun ProfileScreen(state: AppState, controller: GstiController) {
             TextButton(onClick = { picker.launch("image/*") }, enabled = !state.busy) {
                 Text(if (state.profile.photoPath == null) "Añadir foto" else "Cambiar foto", fontSize = 12.sp)
             }
-            Text(state.profile.name, color = ink, fontSize = 23.sp, fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center)
-            Text("Cuenta local · admin", color = muted, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
+            if (state.profile.name.isNotBlank()) Text(state.profile.name, color = ink, fontSize = 23.sp,
+                fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            Text(if (state.studyParticipant) "Participante ${state.participantCode}" else "Cuenta personal",
+                color = muted, fontSize = 12.sp,
+                modifier = Modifier.padding(top = 5.dp))
             if (state.profile.email.isNotBlank()) Text(state.profile.email, color = muted, fontSize = 13.sp,
                 modifier = Modifier.padding(top = 9.dp), textAlign = TextAlign.Center)
             if (state.profile.bio.isNotBlank()) Text(state.profile.bio, color = muted, fontSize = 13.sp,
@@ -728,24 +762,50 @@ private fun ProfileScreen(state: AppState, controller: GstiController) {
     if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 14.dp))
     if (state.error != null) Message(state.error)
     if (state.notice != null) Message(state.notice, true)
-    Spacer(Modifier.height(18.dp))
-    Glass(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconTile("link", 42); Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(if (state.preview) "Teléfono sin vincular" else "Teléfono vinculado", color = ink, fontWeight = FontWeight.SemiBold)
-                Text(if (state.preview) "Vincúlalo para enviar tus respuestas al estudio." else "Participante ${state.participantCode}",
-                    color = muted, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 5.dp))
-            }
-        }
-    }
     Spacer(Modifier.height(14.dp))
-    ProfileAction("Vincular dispositivo", "Conecta tu teléfono con el estudio", "link", controller::showEnrollment)
-    ProfileAction("Datos de salud", "Permisos y sincronización manual", "heart", controller::showHealth)
+    if (state.studyParticipant) {
+        ReminderSettings(state, controller)
+        Spacer(Modifier.height(10.dp))
+        ProfileAction("Datos de salud", "Permisos y sincronización", "heart", controller::showHealth)
+    }
     ProfileAction("Recursos de ayuda", "Información y opciones de apoyo", "help", controller::showResources)
     Text("Tu foto y los datos de este perfil se guardan únicamente en este teléfono.",
         color = muted, fontSize = 11.sp, lineHeight = 17.sp, modifier = Modifier.padding(vertical = 10.dp))
     SoftAction("Cerrar sesión", Modifier.fillMaxWidth(), controller::signOut)
+}
+
+@Composable
+private fun ReminderSettings(state: AppState, controller: GstiController) {
+    val context = LocalContext.current
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        controller.setRemindersEnabled(true)
+    }
+    StudyToggle("Recordatorios de check-in", "Recibe un aviso cuando tengas un check-in disponible.",
+        state.remindersEnabled, !state.busy) { enabled ->
+        if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else controller.setRemindersEnabled(enabled)
+    }
+    if (!state.notificationsAllowed) TextButton(onClick = {
+        context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+    }) { Text("Ajustes de notificaciones") }
+}
+
+@Composable
+private fun StudyToggle(title: String, description: String, checked: Boolean, enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit) {
+    Glass(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(title, color = ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(description, color = muted, fontSize = 12.sp, lineHeight = 18.sp,
+                    modifier = Modifier.padding(top = 4.dp))
+            }
+            Switch(checked, onCheckedChange, Modifier.semantics { contentDescription = title }, enabled = enabled)
+        }
+    }
 }
 
 @Composable

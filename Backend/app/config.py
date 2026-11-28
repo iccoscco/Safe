@@ -1,7 +1,7 @@
 """Configuración central leída de variables de entorno (.env)."""
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,6 +18,15 @@ class Settings(BaseSettings):
     # Firma de JWT del personal (dashboard). Cambiar en producción.
     jwt_secret: str = Field(default="dev-only-change-me-dev-only-change-me", min_length=32)
     jwt_expire_minutes: int = 8 * 60
+    google_client_id: str = ""
+
+    @field_validator("google_client_id", mode="before")
+    @classmethod
+    def _validate_google_client_id(cls, value: str) -> str:
+        value = value.strip()
+        if value and not value.endswith(".apps.googleusercontent.com"):
+            raise ValueError("Debe ser un Client ID de aplicación web de Google")
+        return value
 
     # Clave Fernet (base64 urlsafe, 32 bytes) para cifrar datos de identidad.
     # NUNCA se guarda en la base de datos. Generar con:

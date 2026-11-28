@@ -11,25 +11,28 @@ Aplicación móvil en Kotlin y Jetpack Compose para el participante del estudio 
 
 ## Implementado
 
-- Registro del teléfono con código de enrolamiento (`POST /devices/register`).
+- Registro personal desde la app con correo y contraseña, o acceso directo con Google. El backend registra el dispositivo del estudio cuando entra un participante autorizado.
 - Token de dispositivo cifrado mediante Android Keystore; los datos de la aplicación quedan fuera del respaldo automático.
-- Comprobación de sesión y consulta de avisos EMA (`GET /devices/me`, `GET /ema/prompts`).
+- Comprobación de sesión, consulta de avisos EMA y recordatorios opcionales que abren el check-in correspondiente (`GET /devices/me`, `GET /ema/prompts`).
 - Check-in EMA_DAILY con los cuatro ítems del catálogo (0–10), vinculado a un aviso o enviado en contexto `ema` sin aviso.
 - Envío idempotente de respuestas: el cuerpo queda cifrado localmente hasta recibir confirmación, y puede reintentarse con el mismo `client_response_id`.
 - Pantalla de apoyo cuando el backend devuelve `support_resources: true`, accesible también desde el inicio.
 - Pantalla «Qué incluye el estudio» alimentada por los catálogos reales (`GET /catalog/instruments` y `GET /catalog/metrics`). Distingue capacidades del backend de funciones disponibles en el teléfono.
 - PHQ-9 y GAD-7 en español con respuestas 0–3; UCLA-3 con tres respuestas 1–3; MSPSS con doce respuestas 1–7; y SUS en español con diez respuestas 1–5. Los cinco se envían como `adhoc` con idempotencia. No se muestran resultados o diagnósticos. Si el ítem 9 del PHQ-9 es positivo, se muestran recursos de ayuda de inmediato, incluso sin red. SUS evalúa la usabilidad de la app, no la salud.
 - Cada instrumento que el backend enumera pero que aún no está listo muestra en el catálogo el motivo concreto: derechos de reproducción, texto faltante o protocolo clínico pendiente. No aparece un botón que permita enviar una escala incompleta.
-- Sincronización **manual y voluntaria** con Health Connect: pasos y pulso por bloque de 30 minutos y duración de la última noche completa. Solicita solo permisos de lectura de estos tres tipos; no lee rutas, coordenadas ni nombres de aplicaciones. Solo envía valores existentes y guarda cifrado el lote pendiente para reintentarlo con el mismo `batch_id`.
+- Sincronización voluntaria con Health Connect, manual o automática cuando el participante la activa y Android la admite. Lee pasos y pulso por bloque de 30 minutos y duración de la última noche completa. Solo envía valores existentes y guarda cifrado el lote pendiente para reintentarlo con el mismo `batch_id`.
 - Interfaz Compose de superficies translúcidas, bordes luminosos y botones con relieve suave.
 
 ## Ejecutar
 
-1. Levanta el backend y crea un participante desde su API de personal.
+1. Levanta el backend.
 2. Abre este proyecto en Android Studio y ejecuta la variante `debug` en un emulador.
-3. En la pantalla inicial, usa el código de enrolamiento. La URL precargada `http://10.0.2.2:8000` apunta al backend del equipo anfitrión desde el emulador.
-4. En un teléfono físico o compilación de producción, usa una URL HTTPS accesible desde ese dispositivo.
-5. Para sincronizar datos de salud, abre «Datos de salud», autoriza Health Connect y toca «Autorizar y sincronizar». No hay lectura en segundo plano. Esta integración requiere Android 8 (API 26) como mínimo; Health Connect debe estar disponible en el dispositivo.
+3. Pulsa **Crear cuenta** y elige un correo y una contraseña de al menos 12 caracteres, o usa **Acceder con Google**. En `debug`, `http://10.0.2.2:8000` apunta al backend del equipo anfitrión desde el emulador.
+4. En un teléfono físico o compilación de producción, define `SAFE_API_BASE_URL=https://safe.example.org` como propiedad Gradle o pasa `-PSAFE_API_BASE_URL=https://safe.example.org` al compilar.
+5. En una cuenta del estudio, activa **Recordatorios de check-in** desde **Perfil** y concede permiso de notificaciones. Solo se muestran avisos vigentes que el servidor haya programado.
+6. Para sincronizar datos de salud, abre **Datos de salud** y toca **Autorizar y sincronizar**. Si Health Connect admite lectura en segundo plano, activa **Sincronización automática** y concede ese permiso adicional.
+
+Los recordatorios consultan los avisos con conexión y Android puede retrasarlos según las restricciones del dispositivo. La sincronización automática programa intentos cada 12 horas con conexión. Ambas funciones se pausan al cerrar la sesión del estudio y se pueden desactivar desde la app.
 
 La compilación `debug` y las pruebas unitarias terminaron correctamente. La integración local ya se probó con una instancia de la API: se vinculó un dispositivo y se envió una respuesta EMA. Los catálogos del servidor responden con 12 instrumentos y 8 métricas. La navegación de PHQ-9 y Health Connect se comprobó en el emulador; no se otorgaron permisos de salud ni se enviaron datos reales durante esa prueba. UCLA-3, MSPSS y SUS cuentan con pruebas de número de ítems y rango, pero aún no con una prueba de envío de extremo a extremo.
 
@@ -45,11 +48,10 @@ Los formularios PHQ-9 y GAD-7 citados indican que no se requiere permiso para re
 
 ## Pendiente para el piloto
 
-- Captura automática en segundo plano y política de sincronización a largo plazo. La versión actual solo sincroniza manualmente el último día y la última noche completa.
+- Acordar la política de sincronización a largo plazo y verificar Health Connect con teléfonos o relojes y registros reales.
 - Indicadores `app_use` y `at_home`. El segundo requiere un protocolo de consentimiento y una inferencia local de domicilio; no se recopilan coordenadas sin definirlo.
-- Notificaciones locales programadas a partir de los avisos EMA.
-- Seis de los doce instrumentos del catálogo aún no tienen formulario: `CSSRS_SCREEN`, `NSSI`, `BSS`, `BHS`, `ISI` y `ADVERSITY`. BHS/BSS son pruebas de Pearson (https://www.pearsonassessments.com/professional-assessments/products/products-a-z.html) y requieren derechos de reproducción; ISI se distribuye para uso con permiso de su desarrollador (https://site.thoracic.org/assemblies/srn/sleep-related-questionnaires/isi). El backend ya se alineó con los seis valores y saltos del screener oficial español «Desde la última visita» (https://cssrs.columbia.edu/wp-content/uploads/C-SSRS-Screener-since-last-visit-US-Spanish-2026.pdf), pero el formulario de la app sigue pendiente de elegir una versión española de autorreporte y aprobar la respuesta humana ante alertas. Para `NSSI` y `ADVERSITY` se documentaron fuentes públicas en el backend, pero sus periodos y escalas no coinciden directamente con el catálogo actual y necesitan decisión metodológica. Un PDF disponible públicamente no concede derechos de reproducción. No se deben inventar ítems ni mostrar puntajes al estudiante.
-- Un endpoint de asignaciones de cuestionarios por participante. El catálogo solo enumera instrumentos; actualmente el backend únicamente programa avisos EMA. Los cinco formularios adicionales quedan como `adhoc`, para responder cuando lo indique el equipo.
+- Las escalas adicionales requieren definir la versión, los derechos de uso y el protocolo del estudio. Los cuatro cuestionarios habilitados se enumeran más abajo.
+- Asignación de cuestionarios por participante. El backend programa los avisos EMA y recibe los demás cuestionarios en modalidad `adhoc`.
 - Pruebas integradas con backend desplegado, red HTTPS y dispositivos reales.
 
 ## Integración con GSTI_TIF_App · 2026-11-01
@@ -60,7 +62,7 @@ Safe consume `/catalog/questionnaires` y su detalle para PHQ-9, GAD-7, ULS-6 y C
 
 Se verificaron registro real, consultas de catálogos y sesión, respuestas Android para C-SSRS/PHQ-9/ULS-6/EMA, estado delivered, persistencia/reintento sin conexión, y recepción idempotente de formularios y sensores sintéticos. `assembleDebug`, las 3 pruebas unitarias y las 7 pruebas instrumentadas terminaron correctamente. La colección desde un reloj/dispositivo con datos reales sigue pendiente.
 
-El chat continúa como ejemplo visual: esta API no proporciona un endpoint de conversación. Siguen pendientes las notificaciones EMA, captura en segundo plano, cinco métricas adicionales y los cinco formularios sin texto remoto (NSSI, BSS, BHS, ISI, ADVERSITY). Los endpoints de personal, alertas y analítica corresponden a un tablero separado.
+En esa etapa el chat era una demostración visual y quedaban pendientes las notificaciones EMA y la captura en segundo plano. Los endpoints de personal, alertas y analítica corresponden al tablero web.
 
 ## Ubicación del proyecto Android · 2026-11-02
 
@@ -72,10 +74,16 @@ El SDK se configura en `local.properties` (archivo local ignorado por Git). Move
 
 La app muestra únicamente PHQ-9, GAD-7, ULS-6 y C-SSRS, en ese orden, consumiendo el texto y las opciones de `/api/v1/catalog/questionnaires`. Los demás instrumentos quedan fuera del listado de la app, incluso de su sección de pendientes. Este apartado reemplaza las listas anteriores del README.
 
-No se agregan formularios locales como alternativa. Sin conexión se utiliza la copia cifrada de los cuatro formularios ya descargados. La vista previa también puede consultar este catálogo público sin vincular el teléfono, manteniendo desactivado el envío de respuestas. El check-in EMA diario se conserva como función independiente. El backend no se modifica.
+Con una sesión iniciada, sin conexión se utiliza la copia cifrada de los cuatro formularios ya descargados. El check-in EMA diario es una función independiente.
 
-## Acceso local y perfil
+## Acceso con Google
 
-La pantalla inicial es el login local: usuario `admin`, contraseña `admin`. Este acceso no es una cuenta de personal del backend. El enlace pequeño «Vincular» de la cabecera abre el formulario de enrolamiento; se puede volver al login sin vincular. Sin token de dispositivo, el usuario local consulta el catálogo público y recorre la interfaz, sin enviar respuestas ni datos de salud. Una vinculación vencida no bloquea el acceso local.
+1. En el proyecto de Google Auth Platform que contiene el cliente web usado en `GOOGLE_CLIENT_ID`, crea también un cliente OAuth de tipo **Android** con el paquete `com.example.appgestin` y el SHA-1 de la firma instalada. En Windows, usa `gradlew.bat :app:signingReport` para consultar la firma debug. Para una app firmada con Play App Signing, registra la huella de firma de la app distribuida.
+2. Usa un emulador con Google Play Services o un teléfono compatible. Si la pantalla de consentimiento está en modo de prueba y Google exige acceso de prueba, agrega allí la cuenta que probará la app.
+3. Selecciona **Acceder con Google** en Android. El primer acceso puede crear la cuenta personal. La app toma el ID del cliente web de `/api/v1/auth/options`. [Guía de Credential Manager](https://developer.android.com/identity/sign-in/credential-manager-siwg-implementation).
 
-El perfil permite elegir una foto de la galería y editar nombre, correo opcional y una descripción. La foto se copia al almacenamiento privado de la app y los datos de perfil se guardan cifrados en el teléfono. Cerrar sesión vuelve al login conservando la vinculación, los envíos pendientes y el perfil. No se modificó la API ni se agregó sincronización de perfiles con el backend.
+## Perfil y sesión
+
+Las cuentas personales permiten acceder a recursos de apoyo y completar el check-in y los cuestionarios como ejercicios de reflexión. Las respuestas personales se descartan al finalizar. Para participar en el estudio, el equipo configura el acceso desde el tablero con el correo autorizado.
+
+El perfil se guarda cifrado en el teléfono por cuenta personal, con la foto en el almacenamiento privado. Por seguridad, las cuentas personales de correo y Google se identifican mediante sus propias credenciales. Cerrar sesión vuelve al formulario y conserva los envíos pendientes del estudio para el participante que los originó.

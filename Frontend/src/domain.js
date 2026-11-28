@@ -15,12 +15,11 @@ export const severity = {
   moderate: { label: 'Moderada', tone: 'amber', order: 2 },
   low: { label: 'Baja', tone: 'green', order: 1 },
 };
-export function participantPriority(code, alerts, allowed) {
+export function participantPriority(code, priorities, allowed) {
   if (!allowed) return { label: 'Sin acceso clínico', tone: 'neutral', key: 'unknown' };
-  const found = alerts.filter(a => a.participant_code === code && activeAlert(a))
-    .sort((a,b) => (severity[b.severity]?.order || 0) - (severity[a.severity]?.order || 0))[0];
-  return found ? { ...severity[found.severity], key: found.severity }
-    : { label: 'Sin alerta en esta vista', tone: 'neutral', key: 'none' };
+  if (!priorities) return { label: 'Prioridad sin consultar', tone: 'neutral', key: 'unknown' };
+  const key = priorities[code];
+  return severity[key] ? { ...severity[key], key } : { label: 'Sin alertas activas', tone: 'neutral', key: 'none' };
 }
 export function selectedResponses(rows) { return rows.filter(r => FORMS.some(f => f.code === r.instrument_code)); }
 export function dateTime(value) {

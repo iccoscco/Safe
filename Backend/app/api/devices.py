@@ -1,5 +1,6 @@
 """Endpoints que usa la app móvil (autenticados con token de dispositivo)."""
 import json
+import uuid
 from functools import lru_cache
 from pathlib import Path
 from datetime import UTC, datetime, timedelta
@@ -13,7 +14,7 @@ from app.catalog import INSTRUMENTS, METRICS
 from app.db import get_session
 from app.models import Device, EmaPrompt, Participant, StaffUser
 from app.schemas import (
-    DeviceOut, DeviceRegisterIn, DeviceRegisterOut, EmaPromptOut, IngestResultOut, QuestionnaireAckOut,
+    DeviceMetadata, DeviceOut, DeviceRegisterIn, DeviceRegisterOut, EmaPromptOut, IngestResultOut, QuestionnaireAckOut,
     QuestionnaireIn, SensorBatchIn,
 )
 from app.services.audit import audit
@@ -35,19 +36,38 @@ async def register_device(body: DeviceRegisterIn, session: AsyncSession = Depend
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Código de enrolamiento inválido o vencido")
     if p.status == "withdrawn":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Participante retirado")
+    result = await issue_device_session(session, p, body, method="code")
+    await session.commit()
+    return result
+
+
+async def issue_device_session(
+    session: AsyncSession, p: Participant, body: DeviceMetadata, *, method: str,
+    device: Device | None = None, installation_id: uuid.UUID | None = None,
+) -> DeviceRegisterOut:
+    """Create or rotate a device token while the caller holds the participant lock."""
+    token = new_device_token()
+    if device is None:
+        await check_device_limit(session, p)
+        device = Device(participant_id=p.id, kind=body.kind, platform=body.platform, model=body.model,
+                        app_version=body.app_version, installation_id=installation_id, token_hash=sha256_hex(token))
+        session.add(device)
+        action = "device.register"
+    else:
+        device.token_hash = sha256_hex(token)
+        device.app_version = body.app_version
+        device.installation_id = installation_id
+        action = "device.login"
+    await session.flush()
+    audit(session, None, action, "participant", p.code, device_id=str(device.id), kind=body.kind, method=method)
+    return DeviceRegisterOut(device_id=device.id, participant_code=p.code, device_token=token)
+
+
+async def check_device_limit(session: AsyncSession, p: Participant) -> None:
     active = (await session.scalars(select(Device.id).where(Device.participant_id == p.id,
                                                             Device.revoked_at.is_(None)))).all()
     if len(active) >= MAX_DEVICES_PER_PARTICIPANT:
         raise HTTPException(status.HTTP_409_CONFLICT, "Límite de dispositivos alcanzado; pedir revocar uno")
-
-    token = new_device_token()
-    dev = Device(participant_id=p.id, kind=body.kind, platform=body.platform, model=body.model,
-                 app_version=body.app_version, token_hash=sha256_hex(token))
-    session.add(dev)
-    await session.flush()
-    audit(session, None, "device.register", "participant", p.code, device_id=str(dev.id), kind=body.kind)
-    await session.commit()
-    return DeviceRegisterOut(device_id=dev.id, participant_code=p.code, device_token=token)
 
 
 @router.get("/devices/me", response_model=DeviceOut)
@@ -131,7 +151,7 @@ async def upcoming_prompts(
 async def mark_delivered(
     prompt_id: str, ctx: DeviceContext = Depends(current_device), session: AsyncSession = Depends(get_session),
 ) -> EmaPrompt:
-    prompt = await session.get(EmaPrompt, prompt_id)
+    prompt = await session.get(EmaPrompt, prompt_id, with_for_update=True)
     if prompt is None or prompt.participant_id != ctx.participant.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Aviso no encontrado")
     if prompt.status == "scheduled":

@@ -2,7 +2,9 @@ package com.example.appgestin.model
 
 import android.content.Context
 import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.HealthConnectFeatures
 import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.permission.HealthPermission.Companion.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
@@ -26,10 +28,20 @@ class HealthConnectCollector(private val context: Context) {
             HealthPermission.getReadPermission(SleepSessionRecord::class),
             HealthPermission.getReadPermission(HeartRateRecord::class)
         )
+        val backgroundPermissions = permissions + PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
     }
 
     fun isAvailable(): Boolean =
         HealthConnectClient.getSdkStatus(context) == HealthConnectClient.SDK_AVAILABLE
+
+    fun isBackgroundAvailable(): Boolean = isAvailable() &&
+        HealthConnectClient.getOrCreate(context).features.getFeatureStatus(
+            HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND
+        ) == HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
+
+    suspend fun hasBackgroundPermissions(): Boolean = isBackgroundAvailable() &&
+        HealthConnectClient.getOrCreate(context).permissionController.getGrantedPermissions()
+            .containsAll(backgroundPermissions)
 
     suspend fun collectLastDay(): JSONObject {
         check(isAvailable()) { "Health Connect no está disponible o necesita actualizarse." }

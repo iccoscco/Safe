@@ -1,16 +1,18 @@
 """Tablero: alertas, predicciones del modelo y métricas del sistema (H4, H5)."""
 from datetime import UTC, date, datetime, timedelta
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_roles
 from app.config import get_settings
 from app.db import get_session
-from app.models import Alert, ModelPrediction, Participant, StaffUser
+from app.models import Alert, AuditLog, ModelPrediction, Participant, StaffUser
 from app.schemas import (
-    AdherenceRow, AlertOut, AlertResolveIn, LatencyStats, PersonWeekFeatures, PredictionBatchIn, PredictionBatchOut,
+    AdherenceRow, AlertOut, AlertResolveIn, AlertSummaryOut, AuditEntryOut, LatencyStats, PageOut,
+    PersonWeekFeatures, PredictionBatchIn, PredictionBatchOut,
 )
 from app.services.audit import audit
 from app.services.questionnaires import alert_event, create_alerts
@@ -21,6 +23,8 @@ router = APIRouter(tags=["dashboard"])
 clinical = require_roles("admin", "clinician")
 any_staff = require_roles("admin", "clinician", "researcher")
 model_writers = require_roles("admin", "researcher", "service")  # incluye el microservicio de inferencia
+ACTIVE_ALERTS = ("open", "acknowledged")
+SEVERITY_ORDER = {"low": 1, "moderate": 2, "high": 3}
 
 
 def _alert_out(a: Alert, code: str) -> AlertOut:
@@ -41,6 +45,62 @@ async def list_alerts(
     if severity:
         q = q.where(Alert.severity == severity)
     return [_alert_out(a, code) for a, code in (await session.execute(q)).all()]
+
+
+@router.get("/alerts/page", response_model=PageOut[AlertOut])
+async def alert_page(
+    state: Literal["active", "all", "open", "acknowledged", "referred", "closed"] = "active",
+    severity: Literal["low", "moderate", "high"] | None = None,
+    page: int = Query(default=1, ge=1, le=2_000_000_000),
+    size: int = Query(default=20, ge=1, le=100),
+    _: StaffUser = Depends(clinical), session: AsyncSession = Depends(get_session),
+) -> PageOut[AlertOut]:
+    conditions = []
+    if state == "active":
+        conditions.append(Alert.status.in_(ACTIVE_ALERTS))
+    elif state != "all":
+        conditions.append(Alert.status == state)
+    if severity is not None:
+        conditions.append(Alert.severity == severity)
+    total = await session.scalar(select(func.count()).select_from(Alert).where(*conditions))
+    items = await session.execute(select(Alert, Participant.code).join(Participant).where(*conditions)
+                                  .order_by(Alert.created_at.desc(), Alert.id.desc()).offset((page - 1) * size).limit(size))
+    return PageOut(items=[_alert_out(alert, code) for alert, code in items], total=total)
+
+
+@router.get("/alerts/summary", response_model=AlertSummaryOut)
+async def alert_summary(
+    _: StaffUser = Depends(clinical), session: AsyncSession = Depends(get_session),
+) -> AlertSummaryOut:
+    rows = await session.execute(select(Participant.code, Alert.severity, func.count()).select_from(Alert)
+                                 .join(Participant).where(Alert.status.in_(ACTIVE_ALERTS))
+                                 .group_by(Participant.code, Alert.severity))
+    active = high = 0
+    priorities = {}
+    for code, severity, count in rows:
+        active += count
+        if severity == "high":
+            high += count
+        if SEVERITY_ORDER[severity] > SEVERITY_ORDER.get(priorities.get(code), 0):
+            priorities[code] = severity
+    return AlertSummaryOut(active=active, high=high, priorities=priorities)
+
+
+@router.get("/audit", response_model=PageOut[AuditEntryOut])
+async def audit_page(
+    action: str | None = Query(default=None, max_length=100),
+    page: int = Query(default=1, ge=1, le=2_000_000_000),
+    size: int = Query(default=20, ge=1, le=100),
+    _: StaffUser = Depends(require_roles("admin")), session: AsyncSession = Depends(get_session),
+) -> PageOut[AuditEntryOut]:
+    conditions = [AuditLog.action == action] if action else []
+    total = await session.scalar(select(func.count()).select_from(AuditLog).where(*conditions))
+    rows = await session.execute(select(AuditLog.id, AuditLog.at, StaffUser.full_name.label("staff_name"),
+                                        AuditLog.action, AuditLog.target_type, AuditLog.target_id)
+                                 .select_from(AuditLog).outerjoin(StaffUser, AuditLog.staff_id == StaffUser.id)
+                                 .where(*conditions).order_by(AuditLog.at.desc(), AuditLog.id.desc())
+                                 .offset((page - 1) * size).limit(size))
+    return PageOut(items=[AuditEntryOut(**row) for row in rows.mappings()], total=total)
 
 
 async def _load_alert(session: AsyncSession, alert_id: str) -> tuple[Alert, str]:

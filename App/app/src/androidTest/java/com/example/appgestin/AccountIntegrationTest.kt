@@ -22,7 +22,7 @@ import java.io.File
 import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
-class LocalAccountIntegrationTest {
+class AccountIntegrationTest {
     private class IsolatedContext(base: Context): ContextWrapper(base) {
         private val id = UUID.randomUUID().toString()
         override fun getApplicationContext(): Context = this
@@ -31,66 +31,70 @@ class LocalAccountIntegrationTest {
         override fun getFilesDir(): File = File(baseContext.cacheDir, "safe_profile_test_$id").apply { mkdirs() }
     }
 
-    @Test fun loginAndEnrollmentNavigationRequireCorrectCredentials() {
+    @Test fun localAdminCredentialsAreRejected() {
         val ctx = IsolatedContext(InstrumentationRegistry.getInstrumentation().targetContext)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             val c = GstiController(ctx, scope)
             assertEquals(Page.Login, c.state.page)
-            c.login("admin", "incorrect")
-            assertEquals(Page.Login, c.state.page)
-            assertNotNull(c.state.error)
-            c.showEnrollment()
-            assertEquals(Page.Enroll, c.state.page)
-            c.closeEnrollment()
-            assertEquals(Page.Login, c.state.page)
             c.login("admin", "admin")
-            assertEquals(Page.Home, c.state.page)
-            assertTrue(c.state.preview)
+            assertEquals(Page.Login, c.state.page)
+            assertEquals("Escribe un correo electrónico válido.", c.state.error)
             scope.cancel()
         }
     }
 
-    @Test fun closingLocalSessionPreservesBindingPendingResponseAndProfile() {
+    @Test fun closingSessionPreservesPendingResponseOwnerAndProfile() {
         val ctx = IsolatedContext(InstrumentationRegistry.getInstrumentation().targetContext)
         val store = SecureSession(ctx)
         val session = Session("https://example.org", "test_device_token", "TEST-PARTICIPANT")
         store.save(session)
         store.setPendingPayload("{\"client_response_id\":\"test\"}")
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-        InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            val c = GstiController(ctx, scope)
-            assertEquals(Page.Login, c.state.page)
-            c.login("admin", "admin")
-            assertEquals(Page.Home, c.state.page)
-            assertFalse(c.state.preview)
-            c.saveProfile("Nombre de prueba", "demo@example.org", "Perfil local")
-            c.signOut()
-            assertEquals(Page.Login, c.state.page)
-            assertEquals(session, store.load())
-            assertNotNull(store.pendingPayload())
-            assertEquals("Nombre de prueba", SecureSession(ctx).loadProfile().name)
-            scope.cancel()
-        }
+        store.saveProfile(LocalProfile("Nombre de prueba", "demo@example.org", "Perfil local"))
+        val installation = store.installationId()
+        assertEquals(session, store.activeAccountSession(session.server))
+        assertNull(store.activeAccountSession("https://another.example.org"))
+        store.signOut(session)
+        assertNull(store.load())
+        assertNull(store.activeAccountSession(session.server))
+        assertEquals(session.participantCode, store.participantCode(session.server))
+        assertNotNull(store.pendingPayload())
+        assertEquals("Nombre de prueba", store.loadProfile().name)
+        assertEquals(installation, SecureSession(ctx).installationId())
     }
 
-    @Test fun invalidBackendBindingDoesNotBlockLocalAdminLogin() {
+    @Test fun personalSessionKeepsStudyQueueAndProfilesSeparate() {
+        val context = IsolatedContext(InstrumentationRegistry.getInstrumentation().targetContext)
+        val store = SecureSession(context)
+        val server = "https://example.org"
+        val study = Session(server, "study-token", "STUDY")
+        val personal = Session(server, "personal-token", appAccountId = "personal-account")
+        store.save(study)
+        store.setPendingPayload("{\"client_response_id\":\"study-test\"}")
+        store.saveProfile(LocalProfile(name = "Study profile"))
+        store.save(personal)
+        store.saveProfile(LocalProfile(name = "Personal profile"), personal.appAccountId)
+
+        assertEquals(personal, store.activeAccountSession(server))
+        assertEquals("Study profile", store.loadProfile().name)
+        assertEquals("Personal profile", store.loadProfile(personal.appAccountId).name)
+        store.signOut(personal)
+        assertNull(store.activeAccountSession(server))
+        assertEquals(study.participantCode, store.participantCode(server))
+        assertNotNull(store.pendingPayload())
+    }
+
+    @Test fun legacyDeviceTokenCannotBypassAccountLogin() {
         val ctx = IsolatedContext(InstrumentationRegistry.getInstrumentation().targetContext)
-        SecureSession(ctx).save(Session("http://10.0.2.2:8000", "invalid_synthetic_device_token", "TEST"))
+        val store = SecureSession(ctx)
+        store.save(Session("http://10.0.2.2:8000", "legacy_device_token", "TEST"))
+        ctx.getSharedPreferences("gsti_session", Context.MODE_PRIVATE).edit().remove("account_session").apply()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-        lateinit var controller: GstiController
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            controller = GstiController(ctx, scope)
-            controller.login("admin", "admin")
-        }
-        repeat(100) {
-            if (SecureSession(ctx).load() == null && !controller.state.busy) return@repeat
-            android.os.SystemClock.sleep(50)
-        }
-        InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            assertEquals(Page.Home, controller.state.page)
-            assertTrue(controller.state.preview)
-            assertNull(SecureSession(ctx).load())
+            val controller = GstiController(ctx, scope)
+            assertEquals(Page.Login, controller.state.page)
+            assertEquals("", controller.state.participantCode)
+            assertNotNull(store.load())
             scope.cancel()
         }
     }

@@ -1,23 +1,38 @@
 """Contratos JSON de la API (validados con Pydantic v2)."""
 import uuid
 from datetime import date, datetime
-from typing import Literal
+from typing import Generic, Literal, TypeVar
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 Role = Literal["admin", "clinician", "researcher", "service"]
 AgeBand = Literal["16-17", "18-20", "21-23", "24-26", "27-29", "30-35"]
 RiskLevel = Literal["bajo", "moderado", "alto"]
+Record = TypeVar("Record")
 
 
 class ORM(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class PageOut(BaseModel, Generic[Record]):
+    items: list[Record]
+    total: int
+
+
 # ------------------------------------------------------------------ auth
 class LoginIn(BaseModel):
     email: EmailStr
     password: str
+
+
+class GoogleLoginIn(BaseModel):
+    credential: str = Field(min_length=1, max_length=8192)
+    verifier: str = Field(pattern=r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+
+
+class LoginOptionsOut(BaseModel):
+    google_client_id: str | None
 
 
 class TokenOut(BaseModel):
@@ -51,6 +66,11 @@ class IdentityIn(BaseModel):
     student_code: str | None = Field(default=None, max_length=30)
 
 
+class ParticipantAccessIn(BaseModel):
+    email: EmailStr
+    password: str | None = Field(default=None, min_length=12, max_length=128)
+
+
 class ParticipantCreateIn(BaseModel):
     consent_version: str = Field(min_length=1, max_length=40)
     cohort: str | None = Field(default=None, max_length=60)
@@ -60,6 +80,7 @@ class ParticipantCreateIn(BaseModel):
     assent_at: AwareDatetime | None = Field(default=None, description="Asentimiento del menor (16-17)")
     guardian_consent_at: AwareDatetime | None = Field(default=None, description="Autorización del representante legal")
     identity: IdentityIn | None = None
+    app_access: ParticipantAccessIn | None = None
 
     @model_validator(mode="after")
     def _minor_consent(self):
@@ -85,8 +106,8 @@ class ParticipantOut(ORM):
 
 class EnrollmentOut(BaseModel):
     participant: ParticipantOut
-    enrollment_code: str = Field(description="Se muestra una sola vez. El estudiante lo ingresa en la app.")
-    enrollment_code_expires_at: datetime
+    enrollment_code: str | None = Field(description="Código de enrolamiento para clientes anteriores.")
+    enrollment_code_expires_at: datetime | None
 
 
 class ParticipantSummary(BaseModel):
@@ -113,18 +134,45 @@ class WithdrawIn(BaseModel):
 
 
 # ------------------------------------------------------------------ dispositivos
-class DeviceRegisterIn(BaseModel):
-    enrollment_code: str
+class DeviceMetadata(BaseModel):
     kind: Literal["smartphone", "wearable", "gateway"] = "smartphone"
     platform: str | None = Field(default=None, max_length=40, examples=["android-14"])
     model: str | None = Field(default=None, max_length=80)
     app_version: str | None = Field(default=None, max_length=20)
 
 
+class DeviceRegisterIn(DeviceMetadata):
+    enrollment_code: str
+
+
+class MobileInstallationIn(DeviceMetadata):
+    kind: Literal["smartphone"] = "smartphone"
+    installation_id: uuid.UUID
+    pending_participant_code: str | None = Field(default=None, max_length=40)
+
+
+class MobilePasswordLoginIn(MobileInstallationIn):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=128)
+
+
+class MobileRegisterIn(MobilePasswordLoginIn):
+    password: str = Field(min_length=12, max_length=128)
+
+
+class MobileGoogleLoginIn(MobileInstallationIn, GoogleLoginIn):
+    pass
+
+
 class DeviceRegisterOut(BaseModel):
     device_id: uuid.UUID
     participant_code: str
     device_token: str = Field(description="Se muestra una sola vez. Guardar en almacenamiento seguro del teléfono.")
+
+
+class AppLoginOut(BaseModel):
+    account_id: uuid.UUID
+    session_token: str
 
 
 class DeviceOut(ORM):
@@ -209,6 +257,11 @@ class QuestionnaireOut(ORM):
     subscores: dict
 
 
+class ItemResponseOut(ORM):
+    item_no: int
+    value: int
+
+
 # ------------------------------------------------------------------ EMA
 class EmaScheduleIn(BaseModel):
     start_date: date
@@ -250,6 +303,21 @@ class AlertResolveIn(BaseModel):
     note: str = Field(min_length=3, max_length=2000)
 
 
+class AlertSummaryOut(BaseModel):
+    active: int
+    high: int
+    priorities: dict[str, Literal["low", "moderate", "high"]]
+
+
+class AuditEntryOut(BaseModel):
+    id: int
+    at: datetime
+    staff_name: str | None
+    action: str
+    target_type: str | None
+    target_id: str | None
+
+
 # ------------------------------------------------------------------ predicciones
 class PredictionIn(BaseModel):
     participant_code: str
@@ -280,6 +348,17 @@ class PredictionBatchOut(BaseModel):
     updated: int
     alerts_created: int
     clinical_bypass_applied: int = 0
+
+
+class PredictionOut(ORM):
+    id: uuid.UUID
+    week_start: date
+    model_name: str
+    model_version: str
+    score: float
+    threshold: float
+    risk_level: RiskLevel
+    clinical_bypass: bool
 
 
 class PersonWeekFeatures(BaseModel):

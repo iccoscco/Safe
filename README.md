@@ -14,7 +14,7 @@ Las alertas y los puntajes son información para revisión profesional; no const
 - [Funciones actuales](#funciones-actuales)
 - [Requisitos](#requisitos)
 - [Ejecutar el proyecto](#ejecutar-el-proyecto)
-- [Acceso y vinculación](#acceso-y-vinculación)
+- [Acceso de participantes y personal](#acceso-de-participantes-y-personal)
 - [Cuestionarios y API](#cuestionarios-y-api)
 - [Configuración](#configuración)
 - [Compilación y pruebas](#compilación-y-pruebas)
@@ -28,7 +28,7 @@ Las alertas y los puntajes son información para revisión profesional; no const
 
 ```mermaid
 flowchart LR
-    HC[Health Connect] -->|Lectura manual autorizada| APP[App Android]
+    HC[Health Connect] -->|Lectura autorizada| APP[App Android]
     APP -->|Catálogos, respuestas, EMA y sensores| API[API FastAPI]
     WEB[Tablero web React] -->|JWT de personal| API
     API -->|Alertas y eventos por WebSocket| WEB
@@ -71,18 +71,19 @@ Safe/
 
 ### App Android
 
-- Login local con `admin/admin` para acceder a la interfaz.
-- Enlace **Vincular** para registrar el teléfono con un código emitido por el backend.
+- Registro personal con correo y contraseña desde la app e inicio de sesión con correo o Google.
+- Registro automático del dispositivo con la cuenta del participante al iniciar sesión.
 - Consulta de los cuatro cuestionarios desde el catálogo remoto, con opciones, subpreguntas y saltos condicionales.
 - Envío de respuestas con token de dispositivo e identificadores idempotentes para reintentos.
 - Check-in EMA diario, consulta de avisos del servidor y registro de entrega de avisos.
 - Copia cifrada de formularios descargados y envíos pendientes en el teléfono.
-- Sincronización manual de pasos, frecuencia cardiaca y sueño mediante Health Connect, con permisos de lectura.
+- Recordatorios opcionales para los check-ins programados por el estudio.
+- Sincronización manual u opcionalmente automática de pasos, frecuencia cardiaca y sueño mediante Health Connect.
 - Perfil local con foto, nombre, correo opcional y descripción.
 - Recursos de apoyo y pantalla de chat de demostración.
 - Diseño con base blanca y azul, superficies translúcidas de glassmorphism y relieve suave de neumorphism.
 
-Sin vincular el teléfono se puede recorrer la interfaz y consultar el catálogo público si hay conexión. El envío de cuestionarios, EMA y datos de salud requiere vinculación. Para consultar formularios sin conexión deben haberse descargado antes.
+Después de iniciar sesión, la app guarda la sesión cifrada y permite consultar sin conexión los formularios descargados.
 
 ### Tablero web
 
@@ -90,13 +91,14 @@ Sin vincular el teléfono se puede recorrer la interfaz y consultar el catálogo
 - Listado y búsqueda de participantes, filtros por alertas y exportación CSV de la vista.
 - Ficha con resumen, resultados de los cuatro instrumentos y dispositivos vinculados.
 - Consulta de las preguntas reales del catálogo; la respuesta de cuestionarios se realiza desde Android.
-- Registro de participantes, emisión de códigos y revocación de dispositivos para los roles autorizados.
+- Registro de participantes, configuración de acceso a Android y revocación de dispositivos para los roles autorizados.
 - Revisión, derivación y cierre de alertas con nota de seguimiento.
 - Consulta explícita del contacto del participante, auditada por el servidor.
-- Creación de cuentas de personal y retiro de participantes desde administración.
+- Listado y creación de cuentas de personal, auditoría y retiro de participantes desde administración.
+- Calendario EMA y consulta clínica de predicciones y respuestas por ítem desde la ficha del participante.
 - Métricas de latencia, eventos en vivo y actualización periódica cada minuto.
 
-La web consulta hasta 500 alertas recientes. «Sin alerta en esta vista» no equivale a ausencia de riesgo ni a una evaluación clínica. Un fallo de conexión se muestra como error, sin sustituirlo por datos de demostración.
+La web pagina el historial de alertas y obtiene la prioridad de todas las alertas activas. Los indicadores apoyan la revisión profesional. Los fallos de conexión se muestran en la vista afectada.
 
 ### Backend
 
@@ -180,6 +182,8 @@ docker compose up -d
 
 ### 2. Cuenta inicial de personal
 
+Para usar Gmail o Google Workspace en el tablero, configura el cliente web de Google y autoriza el correo administrador. [Guía de acceso con Google](Frontend/README.md#acceso-con-google)
+
 La base local preparada ya tiene el acceso web `admin/admin`. En una base nueva no se crea automáticamente esa cuenta. Crea un administrador con:
 
 ```powershell
@@ -205,33 +209,28 @@ Abre http://localhost:5173. El proxy de Vite envía `/api` y `/ws` al backend en
 1. Abre la carpeta `App` directamente en Android Studio y sincroniza Gradle.
 2. Configura el SDK local en Android Studio; `App/local.properties` contiene la ruta propia de cada equipo y no debe versionarse.
 3. Ejecuta la variante `debug` en un emulador o dispositivo compatible.
-4. Entra con usuario `admin` y contraseña `admin` para explorar la interfaz.
-5. Para habilitar envíos, toca **Vincular** e introduce un código de enrolamiento del backend y la URL base del servidor.
+4. Elige **Crear cuenta** para registrar tu correo y contraseña, o entra con **Acceder con Google**. Los participantes autorizados también pueden usar el acceso asignado por el estudio.
 
-En Android Emulator, la dirección es **`http://10.0.2.2:8000`**, sin añadir `/api/v1`; el cliente agrega ese prefijo. `localhost` dentro del emulador apunta al propio emulador. En teléfono físico y en producción se requiere una URL **HTTPS** accesible desde el dispositivo. El cliente solo permite HTTP en `debug` para la dirección exacta del emulador indicada arriba.
+En el emulador, `debug` usa **`http://10.0.2.2:8000`**. Para un teléfono físico o para producción configura `SAFE_API_BASE_URL` con la URL **HTTPS** del backend, sin `/api/v1`. [Configuración de Android y Google](App/README.md#acceso-con-google).
 
-## Acceso y vinculación
+## Acceso de participantes y personal
 
 | Acceso | Credenciales o mecanismo | Alcance |
 |---|---|---|
-| Login Android | `admin` / `admin`, comprobados localmente | Navegar por la app; no otorga un rol de personal ni un token del servidor. |
+| Cuenta personal de Android | Correo y contraseña elegida en la app o Google | Acceder a recursos de apoyo y completar ejercicios de reflexión en el teléfono. |
+| Participante de Android | Correo autorizado con contraseña de Safe o Google | Enviar datos del participante y consultar sus avisos. |
 | Login web local preparado | `admin` / `admin`; alias de `admin@example.org` | Autenticación real contra la cuenta de administración existente en PostgreSQL. Requiere backend disponible. |
 | Otras cuentas web | Correo y contraseña creados para el personal | Operaciones permitidas por su rol. |
-| Teléfono vinculado | Código de enrolamiento y posterior token de dispositivo | Enviar datos del participante y consultar sus avisos. |
 | Proceso de ML | Cuenta de rol `service` y JWT | Consultar características y enviar predicciones; no accede al tablero web. |
 
-`admin/admin` es el acceso de desarrollo de este entorno. Para un despliegue con datos reales deben sustituirse las credenciales de demostración y el acceso local de Android por el mecanismo definido para el estudio.
+Antes de desplegar el tablero con datos reales, sustituye las credenciales de demostración del personal.
 
-### Vincular un participante de principio a fin
+### Dar acceso a un participante
 
 1. Inicia sesión en la web como administración o investigación.
 2. Selecciona **Nuevo participante**, registra su versión de consentimiento y completa los datos que correspondan. Para 16–17 años se requieren asentimiento y autorización del representante legal.
-3. Conserva el código que devuelve el servidor; se muestra en esa respuesta una sola vez y tiene una vigencia de siete días.
-4. En Android, abre **Vincular** e ingresa ese código y la URL base.
-5. La app llama a `POST /api/v1/devices/register` y guarda cifrado el token recibido.
-6. Las respuestas que envíe el teléfono pueden consultarse posteriormente en la ficha web del participante.
-
-La contraseña web no reemplaza al código de enrolamiento. El perfil local de Android tampoco crea ni actualiza la identidad del participante en el backend.
+3. Indica el correo que usará en la app. Si usará correo y contraseña, asigna una contraseña de Safe de al menos 12 caracteres. En una ficha existente, usa **Configurar acceso a la app**.
+4. En Android, el participante inicia sesión. La app guarda el token cifrado y los envíos quedan asociados a su ficha web.
 
 ### Roles de personal
 
@@ -239,7 +238,7 @@ La contraseña web no reemplaza al código de enrolamiento. El perfil local de A
 |---|---|
 | `admin` | Gestión de participantes, dispositivos, identidad y alertas; creación de cuentas; retiro de participantes; métricas y analítica. |
 | `clinician` | Consulta de participantes, respuestas y dispositivos; contacto autorizado, gestión de alertas y métricas. |
-| `researcher` | Registro y consulta de participantes, códigos, revocación de dispositivos, resultados, métricas y características analíticas. Sin acceso a identidad ni gestión de alertas clínicas. |
+| `researcher` | Registro y consulta de participantes, acceso a Android, revocación de dispositivos, resultados, métricas y características analíticas. Sin acceso a identidad ni gestión de alertas clínicas. |
 | `service` | Integración de características y predicciones del módulo de ML. |
 
 El backend valida los permisos de cada operación, además de los controles visibles en la interfaz.
@@ -268,7 +267,7 @@ Las rutas REST siguientes incluyen el prefijo `/api/v1`. Swagger contiene los cu
 | Personal | `POST /api/v1/auth/login`, `GET /api/v1/auth/me`, `POST /api/v1/auth/staff` |
 | Participantes | `GET/POST /api/v1/participants`, `GET /api/v1/participants/{code}` |
 | Ficha | `GET /api/v1/participants/{code}/responses`, `GET /api/v1/participants/{code}/devices` |
-| Vinculación | `POST /api/v1/participants/{code}/enrollment-code`, `POST /api/v1/devices/register` |
+| Acceso de Android | `POST /api/v1/mobile/auth/{register,login,google,logout}`, `GET /api/v1/mobile/auth/me` y `PUT /api/v1/participants/{code}/app-access` |
 | Dispositivos | `GET /api/v1/devices/me`, `POST /api/v1/devices/{id}/revoke` |
 | Identidad y retiro | `GET /api/v1/participants/{code}/identity`, `POST /api/v1/participants/{code}/withdraw` |
 | Catálogos públicos | `GET /api/v1/catalog/instruments`, `/api/v1/catalog/metrics`, `/api/v1/catalog/questionnaires` y detalle por código |
@@ -292,7 +291,7 @@ Los WebSockets están fuera del prefijo REST: `/ws/device` para ingesta y `/ws/d
 | `VITE_WS_URL` | URL completa opcional del canal, por ejemplo `wss://api.example.org/ws/dashboard`. |
 | `CORS_ORIGINS` | Lista JSON de orígenes permitidos por la API, por ejemplo `["http://localhost:5173"]`. |
 | `App/local.properties` | Ubicación local del SDK de Android, gestionada por Android Studio. |
-| Dirección en **Vincular** | Base del servidor Android, sin `/api/v1`. |
+| `SAFE_API_BASE_URL` | Propiedad de Gradle para la URL HTTPS del backend Android, sin `/api/v1`. |
 
 Las variables `VITE_*` son públicas y se incorporan a la compilación; no deben contener claves privadas. Para servir la web compilada, configura un proxy HTTPS para `/api` y `/ws` o define las URLs antes de compilar y habilita el origen correspondiente en CORS. El proxy de desarrollo de Vite no forma parte de `dist`.
 
@@ -370,7 +369,7 @@ La guía de [integración de ML](Backend/docs/integracion-ml.md) explica entrena
 - **Identidad:** los contactos se cifran con Fernet y la clave se mantiene fuera de la base de datos. El acceso a contacto se restringe por rol y queda auditado.
 - **Android:** token, perfil y pendientes se almacenan cifrados; la foto se copia al almacenamiento privado. La app desactiva el respaldo automático de sus datos.
 - **Web:** el JWT permanece en memoria; cerrar sesión, recargar o vencer la sesión requiere iniciar sesión otra vez.
-- **Health Connect:** la lectura es manual y solicita pasos, sueño y frecuencia cardiaca. Esta implementación no lee coordenadas ni nombres de aplicaciones.
+- **Health Connect:** la app solicita lectura de pasos, sueño y frecuencia cardiaca. La automatización exige activación explícita y el permiso adicional de lectura en segundo plano.
 - **Retiro:** revoca dispositivos y cancela avisos futuros. La acción de la web elimina contacto y conserva datos de investigación; la API también ofrece la opción `purge_data` según el procedimiento autorizado.
 - **Secretos:** no subas `.env`, claves de cifrado, tokens ni configuraciones privadas al repositorio. Respalda de forma segura tanto la base de datos como sus claves.
 
@@ -381,15 +380,11 @@ La guía de [integración de ML](Backend/docs/integracion-ml.md) explica entrena
 | Chatbot | Pantalla de ejemplo en Android; no hay endpoint de conversación ni respuestas generadas por un servicio. |
 | Cuestionarios adicionales | Fuera de la selección de los clientes. Habilitarlos requiere revisar textos, derechos, periodos, reglas y protocolo correspondiente. |
 | Asignaciones | No hay un endpoint general que asigne los cuatro cuestionarios a cada participante. Los envíos actuales son `adhoc`; EMA tiene programación propia. |
-| EMA | La app consulta avisos y registra entrega; faltan notificaciones locales programadas y gestión del calendario en la web. |
-| Captura de salud | Sincronización manual del último día y última noche completa; pendientes captura en segundo plano y pruebas con dispositivos y datos reales. |
+| EMA | El tablero permite consultar, programar y cancelar avisos según rol. Android ofrece recordatorios opcionales para esos avisos. |
+| Captura de salud | Android permite sincronización manual y automática con permisos en dispositivos compatibles. Faltan pruebas con teléfonos o relojes y registros reales. |
 | Otras métricas | El backend acepta más métricas de las que recopila Android. Uso de apps y permanencia en casa no se capturan en la app actual. |
 | Perfil | Datos y foto permanecen en el teléfono; no se sincronizan como perfil remoto. |
-| Resultados web | El historial de la API expone puntajes y subescalas, sin respuestas individuales por pregunta. |
-| Administración web | Creación de cuentas disponible; falta un endpoint para listar cuentas de personal. |
-| Predicciones web | La API recibe predicciones, pero no proporciona un endpoint GET de historial para mostrarlas. |
-| Alertas web | Hasta 500 alertas recientes; falta paginación para explorar el historial completo. |
-| Eventos | La actividad web conserva eventos de la sesión actual, no un historial de auditoría. El bus del backend es en memoria y requiere un solo worker. |
+| Eventos | El canal en vivo usa un bus en memoria y requiere un solo worker. El tablero incluye además una vista de auditoría para administración. |
 | Despliegue | HTTPS, credenciales finales, límites de intentos de login/vinculación, respaldos y validación del protocolo deben prepararse antes del piloto. |
 
 ## Problemas frecuentes
@@ -400,9 +395,8 @@ La guía de [integración de ML](Backend/docs/integracion-ml.md) explica entrena
 | Falta `gsti_tif_app_pgdata` | El override local depende de ese volumen externo. Para una instalación nueva usa `docker compose -f docker-compose.yml ...` con volumen propio. |
 | PostgreSQL no conecta desde el equipo | Con el override usa `localhost:5433`; la configuración base publica 5432. Entre contenedores siempre es `db:5432`. |
 | La web rechaza `admin/admin` | Ese acceso depende de la cuenta preparada en la base local. En una base nueva crea el administrador y usa su contraseña; no existe una semilla automática. |
-| Android entra pero no envía | El login local permite navegar; el envío requiere código de enrolamiento y token de dispositivo válidos. |
-| El teléfono no llega al servidor | En el emulador usa `http://10.0.2.2:8000`. En un teléfono físico usa HTTPS accesible desde él. No añadas `/api/v1` en **Vincular**. |
-| El código de vinculación venció | Administración o investigación puede emitir otro desde la ficha web del participante. |
+| Android rechaza mi cuenta | Si es personal, usa el método con que la creaste. Si pertenece al estudio, verifica el correo autorizado y la configuración del método de acceso. |
+| El teléfono no llega al servidor | Verifica el backend. En el emulador `debug` usa `http://10.0.2.2:8000`. En un teléfono físico configura `SAFE_API_BASE_URL` con una URL HTTPS accesible desde él. |
 | Faltan cuestionarios sin conexión | Descarga primero los cuatro formularios desde el backend. La app no inventa preguntas como alternativa al catálogo. |
 | Health Connect no envía datos | Revisa disponibilidad, permisos y existencia de registros. Una fuente sin registros no produce valores sintéticos. |
 | CORS al usar otro servidor web | Configura `CORS_ORIGINS` con el origen real y revisa `VITE_API_BASE_URL` y `VITE_WS_URL`. |

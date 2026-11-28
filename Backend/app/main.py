@@ -1,11 +1,14 @@
 """Punto de entrada de la API GSTI."""
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from app.api import auth, devices, participants, staff, ws
+from app.api import auth, devices, mobile_auth, participants, staff, ws
 from app.config import get_settings
 from app.db import dispose_engine, get_sessionmaker
 
@@ -33,7 +36,17 @@ def create_app() -> FastAPI:
     app.add_middleware(CORSMiddleware, allow_origins=s.cors_origins, allow_credentials=False,
                        allow_methods=["*"], allow_headers=["Authorization", "Content-Type"])
 
-    for r in (auth.router, participants.router, devices.router, staff.router):
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, exc: RequestValidationError):
+        path = request.url.path
+        if (path.startswith(f"{API_PREFIX}/mobile/auth/") or path.endswith("/app-access")
+                or (path == f"{API_PREFIX}/participants" and request.method == "POST")):
+            return JSONResponse({"detail": [
+                {"loc": err["loc"], "msg": err["msg"], "type": err["type"]} for err in exc.errors()
+            ]}, status_code=422)
+        return await request_validation_exception_handler(request, exc)
+
+    for r in (auth.router, participants.router, devices.router, mobile_auth.router, staff.router):
         app.include_router(r, prefix=API_PREFIX)
     app.include_router(ws.router)
 

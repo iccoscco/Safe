@@ -3,6 +3,10 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val safeApiBaseUrl = providers.gradleProperty("SAFE_API_BASE_URL").getOrElse("").trim().trimEnd('/')
+require(safeApiBaseUrl.isEmpty() || Regex("https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?")
+    .matches(safeApiBaseUrl)) { "SAFE_API_BASE_URL debe ser una URL HTTPS del backend" }
+
 android {
     namespace = "com.example.appgestin"
     compileSdk = 37
@@ -15,9 +19,13 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "SAFE_API_BASE_URL", "\"$safeApiBaseUrl\"")
     }
 
     buildTypes {
+        debug {
+            if (safeApiBaseUrl.isEmpty()) buildConfigField("String", "SAFE_API_BASE_URL", "\"http://10.0.2.2:8000\"")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
@@ -46,6 +54,10 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation("androidx.health.connect:connect-client:1.1.0")
+    implementation(libs.androidx.credential.manager)
+    implementation(libs.androidx.credential.provider)
+    implementation(libs.googleid)
+    implementation(libs.androidx.work.runtime)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

@@ -40,6 +40,25 @@ def decrypt(token: bytes | None) -> str | None:
 
 
 def student_code_hmac(student_code: str) -> str:
+    return _identity_hmac(student_code.strip().upper())
+
+
+def participant_email_hmac(email: str) -> str:
+    return _identity_hmac(f"participant-email:{email.strip().lower()}")
+
+
+def participant_google_hmac(subject: str) -> str:
+    return _identity_hmac(f"participant-google:{subject}")
+
+
+def app_email_hmac(email: str) -> str:
+    return _identity_hmac(f"app-email:{email.strip().lower()}")
+
+
+def app_google_hmac(subject: str) -> str:
+    return _identity_hmac(f"app-google:{subject}")
+
+
+def _identity_hmac(value: str) -> str:
     key = get_settings().identity_hmac_key.encode()
-    normalized = student_code.strip().upper()
-    return hmac.new(key, normalized.encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.new(key, value.encode("utf-8"), hashlib.sha256).hexdigest()

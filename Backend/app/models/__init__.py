@@ -21,6 +21,7 @@ class StaffUser(Base):
     full_name: Mapped[str] = mapped_column(Text)
     role: Mapped[str] = mapped_column(Text)
     password_hash: Mapped[str] = mapped_column(Text)
+    google_subject: Mapped[str | None] = mapped_column(Text, unique=True)
     is_active: Mapped[bool] = mapped_column(Boolean, server_default="true")
     created_at: Mapped[datetime] = mapped_column(TS, server_default="now()")
 
@@ -69,6 +70,7 @@ class Device(Base):
     platform: Mapped[str | None] = mapped_column(Text)
     model: Mapped[str | None] = mapped_column(Text)
     app_version: Mapped[str | None] = mapped_column(Text)
+    installation_id: Mapped[uuid.UUID | None] = mapped_column(UUID)
     token_hash: Mapped[str] = mapped_column(Text, unique=True)
     created_at: Mapped[datetime] = mapped_column(TS, server_default="now()")
     last_seen_at: Mapped[datetime | None] = mapped_column(TS)
@@ -243,3 +245,37 @@ class ParticipantIdentity(Base):
     email_enc: Mapped[bytes | None] = mapped_column(LargeBinary)
     phone_enc: Mapped[bytes | None] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(TS, server_default="now()")
+
+
+class ParticipantAccount(Base):
+    __tablename__ = "participant_accounts"
+    __table_args__ = {"schema": "identity"}
+
+    participant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("core.participants.id", ondelete="CASCADE"), primary_key=True
+    )
+    email_hmac: Mapped[str] = mapped_column(Text, unique=True)
+    password_hash: Mapped[str | None] = mapped_column(Text)
+    google_subject_hmac: Mapped[str | None] = mapped_column(Text, unique=True)
+
+
+class AppAccount(Base):
+    __tablename__ = "app_accounts"
+    __table_args__ = {"schema": "identity"}
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, server_default="gen_random_uuid()")
+    password_email_hmac: Mapped[str | None] = mapped_column(Text, unique=True)
+    password_hash: Mapped[str | None] = mapped_column(Text)
+    google_subject_hmac: Mapped[str | None] = mapped_column(Text, unique=True)
+
+
+class AppSession(Base):
+    __tablename__ = "app_sessions"
+    __table_args__ = {"schema": "identity"}
+
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("identity.app_accounts.id", ondelete="CASCADE"), primary_key=True
+    )
+    installation_id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True)
+    token_hash: Mapped[str] = mapped_column(Text, unique=True)
+    expires_at: Mapped[datetime] = mapped_column(TS)

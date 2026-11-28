@@ -2,17 +2,23 @@
 
 Base: `https://<servidor>/api/v1` · Documentación interactiva: `/docs` (Swagger) · Todas las fechas en ISO 8601 **con zona horaria** (`2026-10-16T09:30:00-05:00` o `...Z`).
 
-## 1. Enrolamiento del teléfono
+## 1. Sesión de Android
 
-El equipo registra al participante en el tablero y le entrega un código de 8 caracteres (vigente 7 días).
+`POST /mobile/auth/register` crea una cuenta personal con `email`, `password` (12 a 128 caracteres) e `installation_id`. Devuelve `account_id` y `session_token`. El mismo correo y contraseña permiten volver a entrar mediante `POST /mobile/auth/login`. La primera entrada con Google también puede crear una cuenta personal y la identifica con el identificador estable de Google.
+
+Una sesión personal lleva `Authorization: Bearer app_…` y puede comprobarse con `GET /mobile/auth/me`. Las rutas de datos del estudio requieren un token de dispositivo de participante.
+
+El personal habilita el acceso al estudio con `POST /participants` (`app_access`) o `PUT /participants/{code}/app-access`. La contraseña asignada es opcional y habilita el acceso directo por correo.
 
 ```http
-POST /devices/register
-{ "enrollment_code": "K7QM-2XRP", "kind": "smartphone", "platform": "android-14", "model": "Redmi 13C", "app_version": "0.1.0" }
-→ 201 { "device_id": "…", "participant_code": "P0007", "device_token": "dev_…" }
+POST /mobile/auth/login
+{ "email": "participante@example.org", "password": "…", "installation_id": "…", "platform": "android-14", "model": "Redmi 13C", "app_version": "0.1.0" }
+→ 200 { "device_id": "…", "participant_code": "P0007", "device_token": "dev_…" }
 ```
 
-`device_token` se muestra **una sola vez**: guardarlo en el almacenamiento cifrado del sistema (Android Keystore / EncryptedSharedPreferences). Todas las llamadas siguientes llevan `Authorization: Bearer dev_…`.
+`POST /mobile/auth/google` usa `credential` y `verifier` en lugar de `email` y `password`, con la misma identificación de instalación. El backend verifica la credencial de Google. Cuando corresponde a un participante autorizado, emite un `device_token` para las llamadas al estudio. Guarda el token recibido en almacenamiento cifrado. Un nuevo inicio de sesión en la misma instalación rota el token de la cuenta. `POST /mobile/auth/logout` invalida el token presentado.
+
+`POST /devices/register` sigue disponible para clientes anteriores y pruebas del contrato de enrolamiento por código.
 
 ## 2. Envío de bioseñales e indicadores (REST)
 
