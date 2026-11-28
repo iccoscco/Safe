@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Activity, Bell, ChevronRight, ClipboardList, HeartPulse, History, LayoutDashboard, LockKeyhole, LogOut, Menu, Plus, RefreshCw, ShieldCheck, UserPlus, Users } from 'lucide-react';
 import { createApi, dashboardSocketUrl } from './api';
+import { clearStaffSession, getStaffUser, readStaffSession, saveStaffSession } from './staff-session';
 import { FORMS, clinicalRole, dateTime, enrollRole, errorText, roleLabel } from './domain';
 import { Badge, Button, Empty, ErrorBox, Evaluations, Login, Metric, ParticipantTable, SafeLogo } from './components';
 import { AlertList, CreateParticipant, ParticipantModal, Team } from './views';
@@ -12,13 +13,31 @@ import './styles.css';
 const emptyData = { participants: [], alertSummary: null, forms: [], latency: [] };
 function App() {
  const [session,setSession]=useState(null);const [loginMessage,setLoginMessage]=useState('');const [page,setPage]=useState('dashboard');const [menu,setMenu]=useState(false);
+ const [savedSession, setSavedSession] = useState(readStaffSession);
+ const [restoreError, setRestoreError] = useState(false);
  const [data,setData]=useState(emptyData);const [errors,setErrors]=useState([]);const [loading,setLoading]=useState(false);const [revision,setRevision]=useState(0);const [updated,setUpdated]=useState(null);
  const [query,setQuery]=useState('');const [filter,setFilter]=useState('all');const [selected,setSelected]=useState(null);const [creating,setCreating]=useState(false);const [events,setEvents]=useState([]);const [live,setLive]=useState('Desconectado');
- const logout=useCallback((message='')=>{setSession(null);setLoginMessage(message);setData(emptyData);setSelected(null);setCreating(false);setEvents([]);setPage('dashboard');setQuery('');setFilter('all');setErrors([]);setUpdated(null);setMenu(false);setLoading(false);},[]);
+ const logout=useCallback((message='')=>{clearStaffSession();setSavedSession(null);setRestoreError(false);setSession(null);setLoginMessage(message);setData(emptyData);setSelected(null);setCreating(false);setEvents([]);setPage('dashboard');setQuery('');setFilter('all');setErrors([]);setUpdated(null);setMenu(false);setLoading(false);},[]);
  const expire=useCallback(()=>logout('Tu sesión terminó. Inicia sesión de nuevo.'),[logout]);
  const api=useMemo(()=>createApi(session?.token,expire),[session?.token,expire]);
  const reload=useCallback(()=>setRevision(x=>x+1),[]);
- useEffect(()=>{if(!session)return;const timer=setTimeout(expire,Math.max(0,session.expires-Date.now()));return()=>clearTimeout(timer);},[session,expire]);
+ const expires = session?.expires ?? savedSession?.expires;
+ useEffect(()=>{if(!expires)return;const timer=setTimeout(expire,Math.max(0,expires-Date.now()));return()=>clearTimeout(timer);},[expires,expire]);
+ useEffect(() => {
+  if (!savedSession || restoreError) return;
+  const controller = new AbortController();
+  getStaffUser(savedSession.token, { signal: controller.signal }).then(user => {
+   if (controller.signal.aborted) return;
+   if (savedSession.expires <= Date.now()) { expire(); return; }
+   setSession({ ...savedSession, user });
+   setSavedSession(null);
+  }).catch(error => {
+   if (controller.signal.aborted) return;
+   if (error.status === 401 || error.status === 403) expire();
+   else setRestoreError(true);
+  });
+  return () => controller.abort();
+ }, [savedSession, restoreError, expire]);
  useEffect(()=>{
   if(!menu)return;
   function closeMenu(event){if(event.key==='Escape')setMenu(false);}
@@ -51,7 +70,15 @@ function App() {
   }
   connect();return()=>{stopped=true;clearTimeout(reconnect);clearTimeout(debounce);clearInterval(ping);socket?.close();};
  },[session,reload,expire]);
- if(!session)return <Login message={loginMessage} onLogin={value=>{setLoginMessage('');setSession(value);}}/>;
+ if (savedSession && !session) return <main className="login-side"><div className="login-card stack-form">
+  <SafeLogo/>
+  <h2>Verificación de sesión</h2>
+  {restoreError ? <ErrorBox>No se pudo verificar tu sesión. Revisa tu conexión y vuelve a intentarlo.</ErrorBox>
+   : <p role="status">Comprobando tu acceso al tablero…</p>}
+  {restoreError && <Button primary onClick={() => setRestoreError(false)}>Reintentar</Button>}
+  <Button onClick={() => logout()}>Volver al inicio de sesión</Button>
+ </div></main>;
+ if(!session)return <Login message={loginMessage} onLogin={value=>{saveStaffSession(value);setLoginMessage('');setSession(value);}}/>;
  const user=session.user;const clinical=clinicalRole(user.role);
  const nav=[['dashboard','Tablero general',LayoutDashboard],['participants','Participantes',Users],...(enrollRole(user.role)?[['studyRequests','Solicitudes',UserPlus]]:[]),...(clinical?[['alerts','Alertas',Bell]]:[]),['evaluations','Evaluaciones',ClipboardList],...(clinical?[['activity','Actividad en vivo',Activity]]:[]),...(user.role==='admin'?[['team','Accesos del equipo',ShieldCheck],['audit','Auditoría',History]]:[])];
  const title=nav.find(x=>x[0]===page)?.[1]||'Tablero';

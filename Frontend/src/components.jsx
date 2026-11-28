@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { ArrowRight, CheckCircle2, ChevronRight, ClipboardList, Download, Eye, EyeOff, LockKeyhole, RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
 import { createApi } from './api';
+import { getStaffUser } from './staff-session';
 import { FORMS, csvCell, errorText, participantPriority } from './domain';
 import { GoogleSignIn } from './GoogleSignIn';
 
@@ -57,8 +58,7 @@ export function Login({ onLogin, message }) {
     submitting.current = true; setBusy(true); setError('');
     try {
       const token = await createApi()(path, { method: 'POST', body });
-      const user = await createApi(token.access_token)('/auth/me');
-      if (!['admin','clinician','researcher'].includes(user.role)) throw new Error('Esta cuenta de servicio no tiene acceso al tablero de personal.');
+      const user = await getStaffUser(token.access_token);
       setPassword(''); onLogin({ token: token.access_token, user, expires: Date.now() + token.expires_in_minutes * 60000 });
     } catch (error) {
       setError(errorText(error));
