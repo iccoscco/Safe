@@ -69,12 +69,18 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
 .contact-fields summary { cursor:pointer; color:#345069; font-size:13px; font-weight:600; }
 .management-card th:nth-child(3),.management-card td:nth-child(3) { display:table-cell; }
 .mobile-scrim { display:none; }
+.topbar-brand { display:flex; align-items:center; gap:10px; min-width:0; }
+.topbar-brand .brand-mark { width:36px; height:36px; border-radius:8px; }
+.topbar .top-actions { flex:none; }
 
 @media(max-width:850px) { .team-layout { grid-template-columns:1fr; } }
 @media(max-width:760px) {
   .sidebar:not(.sidebar-open) { visibility:hidden; }
   .sidebar-open { box-shadow:none; }
   .mobile-scrim { display:block; position:fixed; inset:0; z-index:19; background:#102b4655; border:0; }
+  .topbar-brand { gap:6px; }
+  .topbar-brand .brand-mark { width:32px; height:32px; }
+  .topbar-brand .crumb span { padding:0 4px; }
 }
 @media(max-width:520px) {
   .management-card { padding:15px; }
