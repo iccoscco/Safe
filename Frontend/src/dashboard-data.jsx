@@ -30,6 +30,42 @@ export function Pager({ page, total, size, onChange, loading }) {
   </nav>;
 }
 
+const healthMetrics = {
+  steps: { label: 'Pasos', unit: 'pasos' },
+  heart_rate_mean: { label: 'Pulso', unit: 'lpm' },
+  sleep_minutes: { label: 'Sueño', unit: 'min' },
+};
+const healthValue = new Intl.NumberFormat('es-PE', { maximumFractionDigits: 1 });
+
+export function ParticipantHealth({ code, api, revision }) {
+  const [metric, setMetric] = useState('steps');
+  const [page, setPage] = useState(1);
+  const size = 20;
+  const path = `/participants/${encodeURIComponent(code)}/health-observations?metric=${metric}&page=${page}&size=${size}`;
+  const { data, loading, error } = useApiQuery(api, path, revision);
+  return <section aria-label="Datos de salud">
+    <div className="manage-heading"><div><h3>Health Connect</h3><p>Mediciones recibidas del teléfono. Hora de Lima.</p></div></div>
+    <div className="detail-nav" role="group" aria-label="Métrica de salud">
+      {Object.entries(healthMetrics).map(([key, option]) => (
+        <Button key={key} aria-pressed={metric === key}
+          onClick={() => { setMetric(key); setPage(1); }}>{option.label}</Button>
+      ))}
+    </div>
+    <ErrorBox>{error}</ErrorBox>
+    {data?.items.length > 0 && <div className="table-wrap"><table>
+      <thead><tr><th scope="col">MEDICIÓN</th><th scope="col">INICIO</th><th scope="col">FIN</th><th scope="col">RECIBIDO</th></tr></thead>
+      <tbody>{data.items.map(item => <tr key={item.id}>
+        <td>{healthValue.format(item.value)} {healthMetrics[metric].unit}</td>
+        <td>{dateTime(item.window_start)}</td>
+        <td>{dateTime(item.window_end)}</td>
+        <td>{dateTime(item.received_at)}</td>
+      </tr>)}</tbody>
+    </table></div>}
+    {!data?.items.length && !error && <Empty>{loading ? 'Consultando mediciones…' : 'Aún no hay mediciones de este tipo.'}</Empty>}
+    <Pager page={page} total={data?.total} size={size} onChange={setPage} loading={loading}/>
+  </section>;
+}
+
 function dateInLima(date = new Date()) {
   const parts = new Intl.DateTimeFormat('en', {
     timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit',

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Bell, CheckCircle2 } from 'lucide-react';
 import { Badge, Button, Empty, ErrorBox, Field, Modal } from './components';
 import { activeAlert, clinicalRole, dateTime, enrollRole, errorText, formLabel, roleLabel, selectedResponses, severity, statuses } from './domain';
-import { Pager, ParticipantCalendar, PredictionHistory, ResponseItems, useApiQuery } from './dashboard-data';
+import { Pager, ParticipantCalendar, ParticipantHealth, PredictionHistory, ResponseItems, useApiQuery } from './dashboard-data';
 const enc = encodeURIComponent;
 
 function AppAccessFields({ email, password, required, onEmail, onPassword }) {
@@ -57,9 +57,11 @@ export function ParticipantModal({ code, api, user, revision, onClose, onChanged
   return <Modal title={`Participante ${code}`} onClose={()=>{if(!busy)onClose();}} wide><ErrorBox>{error}</ErrorBox>{!data ? <Empty>{error?'No se pudo cargar la ficha.':'Cargando ficha…'}</Empty> : <>
     <div className="detail-nav" role="group" aria-label="Secciones del participante">
       <Button aria-pressed={panel === 'summary'} onClick={() => setPanel('summary')}>Resumen</Button>
+      {clinical && <Button aria-pressed={panel === 'health'} onClick={() => { setPanel('health'); setResponse(null); }} disabled={busy}>Datos de salud</Button>}
       <Button aria-pressed={panel === 'ema'} onClick={() => { setPanel('ema'); setResponse(null); }} disabled={busy}>Calendario EMA</Button>
       {clinical && <Button aria-pressed={panel === 'predictions'} onClick={() => { setPanel('predictions'); setResponse(null); }} disabled={busy}>Predicciones</Button>}
     </div>
+    {panel === 'health' && clinical && <ParticipantHealth code={code} api={api} revision={revision}/>}
     {panel === 'ema' && <ParticipantCalendar code={code} api={api} revision={revision} canManage={enrollRole(user.role) && data.summary.participant.status !== 'withdrawn'} onChanged={onChanged}/>}
     {panel === 'predictions' && clinical && <PredictionHistory code={code} api={api} revision={revision}/>}
     {panel === 'summary' && <>

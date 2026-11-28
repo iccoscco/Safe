@@ -18,8 +18,9 @@ from app.models import (
     QuestionnaireResponse, SensorObservation, StaffUser,
 )
 from app.schemas import (
-    DeviceOut, EmaPromptOut, EmaScheduleIn, EnrollmentOut, IdentityOut, ItemResponseOut, PageOut, ParticipantAccessIn,
-    ParticipantCreateIn, ParticipantOut, ParticipantSummary, PredictionOut, QuestionnaireOut, WithdrawIn,
+    DeviceOut, EmaPromptOut, EmaScheduleIn, EnrollmentOut, HealthConnectMetric, HealthObservationOut, IdentityOut,
+    ItemResponseOut, PageOut, ParticipantAccessIn, ParticipantCreateIn, ParticipantOut, ParticipantSummary,
+    PredictionOut, QuestionnaireOut, WithdrawIn,
 )
 from app.services import crypto
 from app.services.audit import audit
@@ -206,6 +207,27 @@ async def list_devices(
 ) -> list[Device]:
     p = await get_participant(session, code)
     return list((await session.scalars(select(Device).where(Device.participant_id == p.id))).all())
+
+
+@router.get("/{code}/health-observations", response_model=PageOut[HealthObservationOut])
+async def health_observations(
+    code: str, response: Response, metric: HealthConnectMetric = "steps",
+    page: int = Query(default=1, ge=1, le=2_000_000_000), size: int = Query(default=20, ge=1, le=100),
+    _: StaffUser = Depends(clinical), session: AsyncSession = Depends(get_session),
+) -> PageOut[HealthObservationOut]:
+    participant = await get_participant(session, code)
+    filters = (
+        SensorObservation.participant_id == participant.id,
+        SensorObservation.source == "health_connect",
+        SensorObservation.metric == metric,
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    total = await session.scalar(select(func.count()).select_from(SensorObservation).where(*filters))
+    rows = await session.scalars(
+        select(SensorObservation).where(*filters).order_by(SensorObservation.window_start.desc())
+        .offset((page - 1) * size).limit(size)
+    )
+    return PageOut(items=[HealthObservationOut.model_validate(row) for row in rows], total=total)
 
 
 @router.get("/{code}/responses", response_model=list[QuestionnaireOut])

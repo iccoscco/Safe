@@ -135,6 +135,45 @@ def test_batch_id_from_other_device_conflicts(app_client, staff_tokens):
     assert app_client.post("/api/v1/ingest/sensors", headers=b, json=batch).status_code == 409
 
 
+def test_staff_can_read_paginated_health_connect_observations(app_client, enrolled, staff_tokens):
+    code, device, _ = enrolled
+    start = lima_midnight(2)
+    observations = (
+        blocks("steps", "health_connect", start, 1, 300)
+        + blocks("steps", "health_connect", start + timedelta(minutes=30), 1, 450)
+        + blocks("steps", "other_source", start, 1, 120)
+        + blocks("heart_rate_mean", "health_connect", start, 1, 72)
+        + [{
+            "metric": "sleep_minutes", "source": "health_connect",
+            "window_start": start.isoformat(), "window_end": (start + timedelta(hours=8)).isoformat(),
+            "value": 480,
+        }]
+    )
+    ack = app_client.post("/api/v1/ingest/sensors", headers=device, json={
+        "batch_id": new_id(), "observations": observations,
+    })
+    assert ack.status_code == 202 and ack.json()["accepted"] == 5
+
+    path = f"/api/v1/participants/{code}/health-observations"
+    admin = staff_tokens["admin"]
+    first = app_client.get(path, params={"size": 1}, headers=admin)
+    assert first.status_code == 200 and first.headers["Cache-Control"] == "private, no-store"
+    assert first.json()["total"] == 2
+    assert first.json()["items"][0]["value"] == 450
+    assert first.json()["items"][0]["received_at"]
+    second = app_client.get(path, params={"size": 1, "page": 2}, headers=admin)
+    assert second.json()["items"][0]["value"] == 300
+    for metric, value in [("heart_rate_mean", 72), ("sleep_minutes", 480)]:
+        result = app_client.get(path, params={"metric": metric}, headers=staff_tokens["clinician"])
+        assert [row["value"] for row in result.json()["items"]] == [value]
+
+    other = app_client.post("/api/v1/participants", headers=admin, json={"consent_version": "v1"}).json()
+    other_path = path.replace(f"/{code}/", f"/{other['participant']['code']}/")
+    assert app_client.get(other_path, headers=admin).json() == {"items": [], "total": 0}
+    assert app_client.get(path, headers=device).status_code == 401
+    assert app_client.get(path, headers=staff_tokens["researcher"]).status_code == 403
+
+
 def test_person_week_view_aggregates(app_client, enrolled, sql):
     code, dev, _ = enrolled
     for d in (3, 2):

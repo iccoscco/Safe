@@ -8,6 +8,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, fiel
 Role = Literal["admin", "clinician", "researcher", "service"]
 AgeBand = Literal["16-17", "18-20", "21-23", "24-26", "27-29", "30-35"]
 RiskLevel = Literal["bajo", "moderado", "alto"]
+HealthConnectMetric = Literal["steps", "heart_rate_mean", "sleep_minutes"]
 Record = TypeVar("Record")
 
 
@@ -187,6 +188,14 @@ class DeviceOut(ORM):
 
 
 # ------------------------------------------------------------------ ingesta de bioseñales
+class HealthObservationOut(ORM):
+    id: int
+    value: float
+    window_start: datetime
+    window_end: datetime
+    received_at: datetime
+
+
 class ObservationIn(BaseModel):
     metric: str = Field(examples=["steps"])
     source: str = Field(pattern=r"^[a-z0-9_]{2,40}$", examples=["health_connect"])
