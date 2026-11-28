@@ -11,10 +11,10 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import bearer
+from app.api.deps import bearer, current_app_account_id
 from app.api.devices import issue_device_session
 from app.db import get_session
-from app.models import AppAccount, AppSession, Device, Participant, ParticipantAccount
+from app.models import AppAccount, AppSession, Device, Participant, ParticipantAccount, StudyRequest
 from app.schemas import (
     AppLoginOut, DeviceRegisterOut, MobileGoogleLoginIn, MobileInstallationIn, MobilePasswordLoginIn, MobileRegisterIn,
 )
@@ -60,6 +60,13 @@ async def _start_study_session(
             raise _denied()
         account.google_subject_hmac = google_subject_hash
 
+    return await _start_participant_device(session, participant, body, previous_device, method=method)
+
+
+async def _start_participant_device(
+    session: AsyncSession, participant: Participant, body: MobileInstallationIn,
+    previous_device: HTTPAuthorizationCredentials | None, *, method: str,
+) -> DeviceRegisterOut:
     if body.pending_participant_code and body.pending_participant_code != participant.code:
         raise HTTPException(status.HTTP_409_CONFLICT,
                             "Hay envíos pendientes de otra cuenta. Entra con esa cuenta para enviarlos.")
@@ -97,6 +104,21 @@ async def _start_app_session(session: AsyncSession, account_id: uuid.UUID, insta
     return AppLoginOut(account_id=account_id, session_token=token)
 
 
+async def _resume_personal_account(
+    session: AsyncSession, account_id: uuid.UUID, body: MobileInstallationIn,
+    previous_device: HTTPAuthorizationCredentials | None, *, method: str,
+) -> DeviceRegisterOut | AppLoginOut:
+    participant = await session.scalar(
+        select(Participant).join(StudyRequest, StudyRequest.participant_id == Participant.id)
+        .where(StudyRequest.account_id == account_id, StudyRequest.status == "approved",
+               Participant.status != "withdrawn")
+        .with_for_update(of=Participant)
+    )
+    if participant is not None:
+        return await _start_participant_device(session, participant, body, previous_device, method=method)
+    return await _start_app_session(session, account_id, body.installation_id)
+
+
 @router.post("/register", response_model=AppLoginOut, status_code=201)
 async def register(body: MobileRegisterIn, session: AsyncSession = Depends(get_session)) -> AppLoginOut:
     password_hash = await to_thread.run_sync(hash_password, body.password, limiter=_PASSWORD_WORK)
@@ -126,7 +148,7 @@ async def password_login(
         return await _start_study_session(session, study_account, body, previous_device, method="password")
     if account is None or not personal_hash or not personal_ok:
         raise _denied()
-    return await _start_app_session(session, account.id, body.installation_id)
+    return await _resume_personal_account(session, account.id, body, previous_device, method="password")
 
 
 @router.post("/google", response_model=DeviceRegisterOut | AppLoginOut)
@@ -159,21 +181,13 @@ async def google_login(
     if account_id is None:
         # Una primera sesión concurrente pudo crear la cuenta mientras esperábamos la restricción única.
         account_id = await session.scalar(select(AppAccount.id).where(AppAccount.google_subject_hmac == subject_hash))
-    return await _start_app_session(session, account_id, body.installation_id)
+    if account_id is None:
+        raise _denied()
+    return await _resume_personal_account(session, account_id, body, previous_device, method="google")
 
 
 @router.get("/me", status_code=204)
-async def app_session(
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
-    session: AsyncSession = Depends(get_session),
-) -> Response:
-    if credentials is None or not credentials.credentials.startswith(_APP_TOKEN_PREFIX):
-        raise _denied()
-    account_id = await session.scalar(select(AppSession.account_id).where(
-        AppSession.token_hash == sha256_hex(credentials.credentials), AppSession.expires_at > datetime.now(UTC),
-    ))
-    if account_id is None:
-        raise _denied()
+async def app_session(_: uuid.UUID = Depends(current_app_account_id)) -> Response:
     return Response(status_code=204)
 
 

@@ -53,6 +53,7 @@ import com.example.appgestin.controller.GstiController
 import com.example.appgestin.controller.Page
 import com.example.appgestin.model.EmaPrompt
 import com.example.appgestin.model.HealthConnectCollector
+import com.example.appgestin.model.StudyRequestStatus
 import com.example.appgestin.model.Questionnaire
 import com.example.appgestin.model.Questionnaires
 import com.example.appgestin.model.StudyInstrument
@@ -126,6 +127,7 @@ fun GstiView(state: AppState, controller: GstiController) {
                         )
                         Page.Home -> HomeScreen(state, controller) { chatOpen = true }
                         Page.Study -> CatalogScreen(state, controller::openQuestionnaire, controller::showStudy)
+                        Page.StudyRequest -> StudyRequestPage(state, controller)
                         Page.Questionnaire -> QuestionnairePage(state.selectedQuestionnaire, state.busy,
                             state.error, state.studyParticipant, controller::submitQuestionnaire, controller::showResources,
                             { uiScope.launch { pageScroll.animateScrollTo(0) } })
@@ -296,6 +298,7 @@ private fun HomeScreen(state: AppState, c: GstiController, onChat: () -> Unit) {
     Spacer(Modifier.height(16.dp))
     Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
         if (state.studyParticipant) SoftAction("Datos de salud",Modifier.weight(1f),c::showHealth)
+        else SoftAction("Solicitar participar",Modifier.weight(1f),c::showStudyRequest)
         SoftAction("Recursos de ayuda",Modifier.weight(1f),c::showResources)
     }
     TextButton(onClick=c::refresh,enabled=!state.busy) {
@@ -476,6 +479,51 @@ private fun Bubble(text:String,user:Boolean) {
             Text(text,color=if(user)Color.White else ink,fontSize=14.sp,lineHeight=21.sp)
         }
     }
+}
+
+@Composable
+private fun StudyRequestPage(state: AppState, controller: GstiController) {
+    var email by rememberSaveable { mutableStateOf(state.profile.email) }
+    Heading("Participar en el estudio", "El equipo de Safe revisará tu solicitud y coordinará el consentimiento contigo.")
+    Glass(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            when (state.studyRequestStatus) {
+                null -> if (state.busy) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else {
+                    MainButton("Reintentar", true, controller::refreshStudyRequest)
+                }
+                StudyRequestStatus.NONE -> {
+                    OutlinedTextField(email, { email = it.take(254) }, enabled = !state.busy,
+                        modifier = Modifier.fillMaxWidth(), label = { Text("Correo de contacto") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+                    Text("El equipo usará este correo para contactarte.", color = muted, fontSize = 13.sp)
+                    MainButton(if (state.busy) "Enviando…" else "Enviar solicitud",
+                        !state.busy && email.isNotBlank()) { controller.submitStudyRequest(email) }
+                }
+                StudyRequestStatus.PENDING -> {
+                    Text("Pendiente de revisión", color = ink, fontWeight = FontWeight.Bold)
+                    Text("Puedes consultar aquí el estado de tu solicitud.", color = muted, fontSize = 13.sp)
+                    MainButton("Actualizar estado", !state.busy, controller::refreshStudyRequest)
+                }
+                StudyRequestStatus.APPROVED -> {
+                    Text("Solicitud aprobada", color = ink, fontWeight = FontWeight.Bold)
+                    Text("Vuelve a entrar con esta misma cuenta para acceder a las funciones del estudio.",
+                        color = muted, fontSize = 13.sp)
+                    MainButton("Cerrar sesión", !state.busy, controller::signOut)
+                }
+                StudyRequestStatus.DECLINED -> {
+                    Text("Solicitud no aprobada", color = ink, fontWeight = FontWeight.Bold)
+                    Text("Si tienes preguntas, contacta al equipo del estudio.", color = muted, fontSize = 13.sp)
+                }
+                StudyRequestStatus.WITHDRAWN -> {
+                    Text("Participación finalizada", color = ink, fontWeight = FontWeight.Bold)
+                    Text("Si tienes preguntas, contacta al equipo del estudio.", color = muted, fontSize = 13.sp)
+                }
+            }
+        }
+    }
+    if (state.error != null) Message(state.error)
 }
 
 @Composable
@@ -767,6 +815,8 @@ private fun ProfileScreen(state: AppState, controller: GstiController) {
         ReminderSettings(state, controller)
         Spacer(Modifier.height(10.dp))
         ProfileAction("Datos de salud", "Permisos y sincronización", "heart", controller::showHealth)
+    } else {
+        ProfileAction("Solicitar participar", "Envía o consulta tu solicitud", "form", controller::showStudyRequest)
     }
     ProfileAction("Recursos de ayuda", "Información y opciones de apoyo", "help", controller::showResources)
     Text("Tu foto y los datos de este perfil se guardan únicamente en este teléfono.",

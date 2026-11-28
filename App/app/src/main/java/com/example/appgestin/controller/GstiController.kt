@@ -32,6 +32,7 @@ import com.example.appgestin.model.SecureSession
 import com.example.appgestin.model.Session
 import com.example.appgestin.model.StudyInstrument
 import com.example.appgestin.model.StudyMetric
+import com.example.appgestin.model.StudyRequestStatus
 import com.example.appgestin.model.StudyBackground
 import com.example.appgestin.model.StudyHealthSync
 import com.example.appgestin.model.activeStudySession
@@ -46,7 +47,7 @@ import org.json.JSONArray
 import com.example.appgestin.model.parseQuestionnaire
 import java.util.UUID
 
-enum class Page { Login, Register, Home, CheckIn, Questionnaire, Study, Health, Resources, Settings }
+enum class Page { Login, Register, Home, CheckIn, Questionnaire, Study, StudyRequest, Health, Resources, Settings }
 
 data class AppState(
     val page: Page = Page.Login,
@@ -58,6 +59,7 @@ data class AppState(
     val metrics: List<StudyMetric> = emptyList(),
     val questionnaires: List<Questionnaire> = emptyList(),
     val catalogFromServer: Boolean = false,
+    val studyRequestStatus: StudyRequestStatus? = null,
     val selectedPrompt: EmaPrompt? = null,
     val selectedQuestionnaire: Questionnaire? = null,
     val hasPendingResponse: Boolean = false,
@@ -540,6 +542,43 @@ class GstiController(context: Context, private val scope: CoroutineScope) {
         }
     }
     fun showSettings() { state = state.copy(page = Page.Settings, error = null) }
+
+    fun showStudyRequest() {
+        if (state.busy || session?.appAccountId == null) return
+        state = state.copy(page = Page.StudyRequest, studyRequestStatus = null, error = null, notice = null)
+        readOrSendStudyRequest()
+    }
+
+    fun refreshStudyRequest() = readOrSendStudyRequest()
+
+    fun submitStudyRequest(email: String) {
+        if (state.busy || state.page != Page.StudyRequest || !validateEmail(email)) return
+        readOrSendStudyRequest(email.trim())
+    }
+
+    private fun readOrSendStudyRequest(contactEmail: String? = null) {
+        val current = session?.takeIf { it.appAccountId != null } ?: return
+        if (state.busy || state.page != Page.StudyRequest) return
+        state = state.copy(busy = true, error = null)
+        scope.launch {
+            try {
+                val status = GstiApi(current.server).studyRequest(current.token, contactEmail)
+                if (session == current && state.page == Page.StudyRequest) {
+                    state = state.copy(studyRequestStatus = status)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (session == current && state.page == Page.StudyRequest) {
+                    if (e is ApiException && loseAccess(e)) return@launch
+                    state = state.copy(error = explain(e))
+                }
+            } finally {
+                if (session == current) state = state.copy(busy = false)
+            }
+        }
+    }
+
     fun goHome() { state = state.copy(page = if (session != null) Page.Home else Page.Login, error = null) }
 
     fun signOut() {

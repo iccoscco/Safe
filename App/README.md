@@ -12,6 +12,7 @@ Aplicación móvil en Kotlin y Jetpack Compose para el participante del estudio 
 ## Implementado
 
 - Registro personal desde la app con correo y contraseña, o acceso directo con Google. El backend registra el dispositivo del estudio cuando entra un participante autorizado.
+- Las cuentas personales pueden solicitar participar desde **Inicio** o **Perfil** y consultar la decisión. El equipo revisa la solicitud en **Solicitudes**, registra la versión del consentimiento y aprueba el acceso.
 - Token de dispositivo cifrado mediante Android Keystore; los datos de la aplicación quedan fuera del respaldo automático.
 - Comprobación de sesión, consulta de avisos EMA y recordatorios opcionales que abren el check-in correspondiente (`GET /devices/me`, `GET /ema/prompts`).
 - Check-in EMA_DAILY con los cuatro ítems del catálogo (0–10), vinculado a un aviso o enviado en contexto `ema` sin aviso.
@@ -84,6 +85,6 @@ Con una sesión iniciada, sin conexión se utiliza la copia cifrada de los cuatr
 
 ## Perfil y sesión
 
-Las cuentas personales permiten acceder a recursos de apoyo y completar el check-in y los cuestionarios como ejercicios de reflexión. Las respuestas personales se descartan al finalizar. Para participar en el estudio, el equipo configura el acceso desde el tablero con el correo autorizado.
+Las cuentas personales permiten acceder a recursos de apoyo y completar el check-in y los cuestionarios como ejercicios de reflexión. Las respuestas personales se descartan al finalizar. Después de que el equipo aprueba una solicitud, la persona vuelve a iniciar sesión con la misma cuenta y el mismo método de acceso para usar **Datos de salud**. El equipo también puede habilitar el acceso directamente desde la ficha de un participante.
 
 El perfil se guarda cifrado en el teléfono por cuenta personal, con la foto en el almacenamiento privado. Por seguridad, las cuentas personales de correo y Google se identifican mediante sus propias credenciales. Cerrar sesión vuelve al formulario y conserva los envíos pendientes del estudio para el participante que los originó.

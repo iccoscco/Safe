@@ -167,3 +167,28 @@ def test_mobile_google_autoregisters_by_subject_without_adopting_password_accoun
     assert again.status_code == 200, again.text
     assert again.json()["account_id"] == first.json()["account_id"]
     assert again.json()["session_token"] != first.json()["session_token"]
+
+
+def test_study_request_approval_is_bound_to_authenticated_google_account(
+    app_client, staff_tokens, google_credential,
+):
+    path = "/api/v1/mobile/auth"
+    install = {"installation_id": str(uuid.uuid4())}
+    email = "study-applicant@gmail.com"
+    contact = "google-application-contact@example.com"
+    body = install | google_credential(email, "applicant-subject")
+    opening = app_client.post(f"{path}/google", json=body).json()
+    headers = {"Authorization": f"Bearer {opening['session_token']}"}
+    assert app_client.post(f"{path}/study-request", headers=headers, json={"contact_email": contact}).json() == {
+        "status": "pending",
+    }
+    admin = staff_tokens["admin"]
+    queue = app_client.get("/api/v1/study-requests", headers=admin).json()
+    request_id = next(x["id"] for x in queue["items"] if x["contact_email"] == contact)
+    participant = app_client.post(f"/api/v1/study-requests/{request_id}/approve", headers=admin, json={
+        "consent_version": "v1", "consent_confirmed": True,
+    }).json()
+    unrelated = app_client.post(f"{path}/google", json=install | google_credential(email, "unrelated-subject"))
+    assert "participant_code" not in unrelated.json()
+    approved = app_client.post(f"{path}/google", json=body)
+    assert approved.json()["participant_code"] == participant["code"]

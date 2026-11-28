@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from app.api import auth, devices, mobile_auth, participants, staff, ws
+from app.api import auth, devices, mobile_auth, participants, staff, study_requests, ws
 from app.config import get_settings
 from app.db import dispose_engine, get_sessionmaker
 
@@ -48,6 +48,8 @@ def create_app() -> FastAPI:
 
     for r in (auth.router, participants.router, devices.router, mobile_auth.router, staff.router):
         app.include_router(r, prefix=API_PREFIX)
+    app.include_router(study_requests.mobile_router, prefix=API_PREFIX)
+    app.include_router(study_requests.staff_router, prefix=API_PREFIX)
     app.include_router(ws.router)
 
     @app.get("/health", tags=["ops"])

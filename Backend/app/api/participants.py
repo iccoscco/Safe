@@ -15,7 +15,7 @@ from app.config import get_settings
 from app.db import get_session
 from app.models import (
     Alert, Device, EmaPrompt, ItemResponse, ModelPrediction, Participant, ParticipantAccount, ParticipantIdentity,
-    QuestionnaireResponse, SensorObservation, StaffUser,
+    QuestionnaireResponse, SensorObservation, StaffUser, StudyRequest,
 )
 from app.schemas import (
     DeviceOut, EmaPromptOut, EmaScheduleIn, EnrollmentOut, HealthConnectMetric, HealthObservationOut, IdentityOut,
@@ -364,6 +364,7 @@ async def withdraw(
         if body.purge_identity:
             await session.execute(delete(ParticipantIdentity).where(ParticipantIdentity.participant_id == p.id))
             await session.execute(delete(ParticipantAccount).where(ParticipantAccount.participant_id == p.id))
+            await session.execute(delete(StudyRequest).where(StudyRequest.participant_id == p.id))
         audit(session, staff.id, "participant.withdraw", "participant", p.code,
               purge_identity=body.purge_identity, reason=body.reason)
     await session.commit()

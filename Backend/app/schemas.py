@@ -1,9 +1,9 @@
 """Contratos JSON de la API (validados con Pydantic v2)."""
 import uuid
 from datetime import date, datetime
-from typing import Generic, Literal, TypeVar
+from typing import Annotated, Generic, Literal, TypeVar
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator, model_validator
 
 Role = Literal["admin", "clinician", "researcher", "service"]
 AgeBand = Literal["16-17", "18-20", "21-23", "24-26", "27-29", "30-35"]
@@ -119,6 +119,26 @@ class ParticipantSummary(BaseModel):
     responses_total: int
     open_alerts: int
     ema_adherence: float | None
+
+
+class StudyRequestIn(BaseModel):
+    contact_email: EmailStr
+
+
+class StudyRequestStatus(BaseModel):
+    status: Literal["none", "pending", "approved", "declined", "withdrawn"]
+
+
+class StaffStudyRequestOut(BaseModel):
+    id: uuid.UUID
+    contact_email: str
+    requested_at: datetime
+
+
+class StudyApprovalIn(BaseModel):
+    consent_version: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+    cohort: Annotated[str, StringConstraints(strip_whitespace=True, max_length=60)] | None = None
+    consent_confirmed: Literal[True]
 
 
 class IdentityOut(BaseModel):

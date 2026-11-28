@@ -197,13 +197,14 @@ export function PredictionHistory({ code, api, revision }) {
 const auditLabels = {
   login: 'Inicio de sesión', 'staff.create': 'Creación de acceso', 'participant.enroll': 'Inscripción de participante',
   'participant.app_access': 'Configuración de acceso a Android', 'participant.withdraw': 'Retiro de participante',
+  'study_request.approve': 'Aprobación de solicitud', 'study_request.decline': 'Rechazo de solicitud',
   'participant.purge': 'Eliminación de datos de participante', 'identity.reveal': 'Consulta de contacto',
   'questionnaire.items.view': 'Consulta de respuestas por ítem', 'alert.acknowledge': 'Alerta en revisión',
   'alert.referred': 'Derivación de alerta', 'alert.closed': 'Cierre de alerta', 'ema.schedule': 'Programación EMA',
   'ema.cancel': 'Cancelación de aviso EMA', 'device.register': 'Registro de dispositivo', 'device.login': 'Inicio de sesión del dispositivo',
   'device.revoke': 'Revocación de dispositivo', 'predictions.store': 'Registro de predicciones',
 };
-const auditTargets = { participant: 'Participante', staff: 'Personal', alert: 'Alerta', device: 'Dispositivo', model: 'Modelo', response: 'Respuesta' };
+const auditTargets = { participant: 'Participante', staff: 'Personal', alert: 'Alerta', device: 'Dispositivo', model: 'Modelo', response: 'Respuesta', study_request: 'Solicitud' };
 
 export function AuditView({ api, revision }) {
   const [action, setAction] = useState('');

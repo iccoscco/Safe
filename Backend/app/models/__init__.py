@@ -279,3 +279,19 @@ class AppSession(Base):
     installation_id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True)
     token_hash: Mapped[str] = mapped_column(Text, unique=True)
     expires_at: Mapped[datetime] = mapped_column(TS)
+
+
+class StudyRequest(Base):
+    __tablename__ = "study_requests"
+    __table_args__ = {"schema": "identity"}
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, server_default="gen_random_uuid()")
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("identity.app_accounts.id", ondelete="CASCADE"), unique=True,
+    )
+    participant_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("core.participants.id", ondelete="CASCADE"), unique=True,
+    )
+    contact_email_enc: Mapped[bytes | None] = mapped_column(LargeBinary)
+    status: Mapped[str] = mapped_column(Text, server_default="pending")
+    requested_at: Mapped[datetime] = mapped_column(TS, server_default="now()")

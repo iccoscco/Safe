@@ -4,6 +4,8 @@ import uuid
 MOBILE_AUTH = "/api/v1/mobile/auth"
 PARTICIPANTS = "/api/v1/participants"
 PASSWORD = "only-for-test-123!"
+MY_REQUEST = f"{MOBILE_AUTH}/study-request"
+REQUESTS = "/api/v1/study-requests"
 
 
 def _device_headers(login):
@@ -116,3 +118,66 @@ def test_public_signup_with_a_participant_email_does_not_grant_study_access(app_
     study = app_client.post(f"{MOBILE_AUTH}/login", json=body | {"password": PASSWORD})
     assert study.status_code == 200
     assert study.json()["participant_code"] == enrolled.json()["participant"]["code"]
+
+
+def test_study_request_reuses_the_password_account_after_consent(app_client, staff_tokens, sql):
+    body = {"email": "application-owner@example.com", "password": PASSWORD, "installation_id": str(uuid.uuid4())}
+    opening = app_client.post(f"{MOBILE_AUTH}/register", json=body).json()
+    headers = {"Authorization": f"Bearer {opening['session_token']}"}
+    assert app_client.get(MY_REQUEST, headers=headers).json() == {"status": "none"}
+    assert app_client.post(MY_REQUEST, json={"contact_email": "application-contact@example.com"}).status_code == 401
+    for email in ("application-contact@example.com", "ignored-retry@example.com"):
+        result = app_client.post(MY_REQUEST, headers=headers, json={"contact_email": email})
+        assert result.status_code == 200 and result.json() == {"status": "pending"}
+    assert app_client.get(REQUESTS, headers=headers).status_code == 401
+    assert app_client.get(REQUESTS, headers=staff_tokens["clinician"]).status_code == 403
+    queue = app_client.get(REQUESTS, headers=staff_tokens["researcher"]).json()
+    selected = next(item for item in queue["items"] if item["contact_email"] == "application-contact@example.com")
+    ciphertext = sql("SELECT contact_email_enc FROM identity.study_requests WHERE id = %s", selected["id"])[0][0]
+    assert b"application-contact" not in bytes(ciphertext)
+    assert app_client.get("/api/v1/devices/me", headers=headers).status_code == 401
+
+    path = f"{REQUESTS}/{selected['id']}/approve"
+    assert app_client.post(path, headers=staff_tokens["researcher"], json={
+        "consent_version": "v1", "consent_confirmed": False,
+    }).status_code == 422
+    approved = app_client.post(path, headers=staff_tokens["researcher"], json={
+        "consent_version": "v1", "consent_confirmed": True,
+    })
+    assert approved.status_code == 200, approved.text
+    participant = approved.json()
+    assert app_client.post(path, headers=staff_tokens["admin"], json={
+        "consent_version": "v2", "consent_confirmed": True,
+    }).json() == participant
+    assert app_client.get(MY_REQUEST, headers=headers).json() == {"status": "approved"}
+    assert sql("SELECT contact_email_enc FROM identity.study_requests WHERE id = %s", selected["id"]) == [(None,)]
+
+    contact_as_login = body | {"email": "application-contact@example.com"}
+    assert app_client.post(f"{MOBILE_AUTH}/register", json=contact_as_login).status_code == 201
+    unrelated = app_client.post(f"{MOBILE_AUTH}/login", json=contact_as_login)
+    assert "device_token" not in unrelated.json()
+    study = app_client.post(f"{MOBILE_AUTH}/login", json=body)
+    assert study.json()["participant_code"] == participant["code"]
+    assert app_client.get("/api/v1/devices/me", headers=_device_headers(study)).status_code == 200
+    assert app_client.post(f"{PARTICIPANTS}/{participant['code']}/withdraw", headers=staff_tokens["admin"],
+                           json={}).status_code == 204
+    personal = app_client.post(f"{MOBILE_AUTH}/login", json=body)
+    assert personal.json()["account_id"] == opening["account_id"]
+    assert sql("SELECT id FROM identity.study_requests WHERE participant_id = %s", participant["id"]) == []
+
+
+def test_declined_study_request_does_not_enroll(app_client, staff_tokens):
+    email = "application-declined@example.com"
+    body = {"email": email, "password": PASSWORD, "installation_id": str(uuid.uuid4())}
+    opening = app_client.post(f"{MOBILE_AUTH}/register", json=body).json()
+    headers = {"Authorization": f"Bearer {opening['session_token']}"}
+    assert app_client.post(MY_REQUEST, headers=headers, json={"contact_email": email}).json()["status"] == "pending"
+    queue = app_client.get(REQUESTS, headers=staff_tokens["admin"]).json()
+    selected = next(item for item in queue["items"] if item["contact_email"] == email)
+    path = f"{REQUESTS}/{selected['id']}"
+    assert app_client.post(f"{path}/decline", headers=staff_tokens["admin"]).status_code == 204
+    assert app_client.post(f"{path}/approve", headers=staff_tokens["admin"], json={
+        "consent_version": "v1", "consent_confirmed": True,
+    }).status_code == 409
+    assert app_client.get(MY_REQUEST, headers=headers).json() == {"status": "declined"}
+    assert app_client.post(f"{MOBILE_AUTH}/login", json=body).json()["account_id"] == opening["account_id"]

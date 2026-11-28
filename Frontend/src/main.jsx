@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Activity, Bell, ChevronRight, ClipboardList, HeartPulse, History, LayoutDashboard, LockKeyhole, LogOut, Menu, Plus, RefreshCw, ShieldCheck, Users } from 'lucide-react';
+import { Activity, Bell, ChevronRight, ClipboardList, HeartPulse, History, LayoutDashboard, LockKeyhole, LogOut, Menu, Plus, RefreshCw, ShieldCheck, UserPlus, Users } from 'lucide-react';
 import { createApi, dashboardSocketUrl } from './api';
 import { FORMS, clinicalRole, dateTime, enrollRole, errorText, roleLabel } from './domain';
 import { Badge, Button, Empty, ErrorBox, Evaluations, Login, Metric, ParticipantTable } from './components';
 import { AlertList, CreateParticipant, ParticipantModal, Team } from './views';
 import { AuditView } from './dashboard-data';
+import { StudyRequests } from './study-requests';
 import './styles.css';
 
 const emptyData = { participants: [], alertSummary: null, forms: [], latency: [] };
@@ -52,7 +53,7 @@ function App() {
  },[session,reload,expire]);
  if(!session)return <Login message={loginMessage} onLogin={value=>{setLoginMessage('');setSession(value);}}/>;
  const user=session.user;const clinical=clinicalRole(user.role);
- const nav=[['dashboard','Tablero general',LayoutDashboard],['participants','Participantes',Users],...(clinical?[['alerts','Alertas',Bell]]:[]),['evaluations','Evaluaciones',ClipboardList],...(clinical?[['activity','Actividad en vivo',Activity]]:[]),...(user.role==='admin'?[['team','Accesos del equipo',ShieldCheck],['audit','Auditoría',History]]:[])];
+ const nav=[['dashboard','Tablero general',LayoutDashboard],['participants','Participantes',Users],...(enrollRole(user.role)?[['studyRequests','Solicitudes',UserPlus]]:[]),...(clinical?[['alerts','Alertas',Bell]]:[]),['evaluations','Evaluaciones',ClipboardList],...(clinical?[['activity','Actividad en vivo',Activity]]:[]),...(user.role==='admin'?[['team','Accesos del equipo',ShieldCheck],['audit','Auditoría',History]]:[])];
  const title=nav.find(x=>x[0]===page)?.[1]||'Tablero';
  const participantsUnavailable=errors.some(x=>x.startsWith('Participantes:'));
  const formsUnavailable=errors.some(x=>x.startsWith('Evaluaciones:'));
@@ -66,6 +67,7 @@ function App() {
    <section className="metrics-grid"><Metric icon={Users} label="Participantes registrados" value={loading?'…':participantsUnavailable?'—':data.participants.length} note="Listado actual del estudio"/><Metric icon={Bell} label="Alertas abiertas / en revisión" value={clinical&&loading?'…':data.alertSummary?.active??'—'} note={clinical?'Total del estudio':'Disponible para el equipo clínico'} tone="red"/><Metric icon={HeartPulse} label="Alertas de prioridad alta" value={clinical&&loading?'…':data.alertSummary?.high??'—'} note="Abiertas o en revisión" tone="amber"/><Metric icon={ClipboardList} label="Cuestionarios disponibles" value={loading?'…':formsUnavailable?'—':data.forms.length} note="PHQ-9 · GAD-7 · ULS-6 · C-SSRS" tone="green"/></section>
    <div className="lower-grid"><ParticipantTable {...participantProps}/><div className="right-col"><section className="card summary-card"><h2>Evaluaciones del estudio</h2><p className="muted">Los cuatro instrumentos conectados con la app.</p>{FORMS.map(f=><div className="instrument-line" key={f.code}><span>{f.label}</span><Badge tone={data.forms.some(q=>q.backend.instrument===f.code)?'green':'neutral'}>{data.forms.some(q=>q.backend.instrument===f.code)?'Disponible':'Sin cargar'}</Badge></div>)}<button className="text-link" onClick={()=>setPage('evaluations')}>Consultar preguntas <ChevronRight size={14}/></button></section><section className="card summary-card"><h2>Procesamiento del sistema</h2>{data.latency.length?data.latency.map(l=><div className="instrument-line" key={l.kind}><span>{l.kind}</span><b>{l.median_ms??'—'} ms<small>Mediana · {l.n} registros</small></b></div>):<p className="muted">No hay métricas de procesamiento disponibles.</p>}<p className="small-note">Última consulta: {dateTime(updated)} · Hora de Lima.</p></section></div></div></>}
    {page==='participants'&&<><div className="page-heading"><div><div className="eyebrow">GESTIÓN DEL ESTUDIO</div><h1>Participantes</h1><p>Consulta las fichas y las evaluaciones recibidas.</p></div>{enrollRole(user.role)&&<Button primary onClick={()=>setCreating(true)}><Plus size={16}/>Nuevo participante</Button>}</div><ParticipantTable {...participantProps}/></>}
+   {page==='studyRequests'&&enrollRole(user.role)&&<StudyRequests api={api} revision={revision} onChanged={reload}/>}
    {page==='alerts'&&clinical&&<AlertList api={api} revision={revision} onChanged={reload} onSelect={setSelected}/>}
    {page==='evaluations'&&<Evaluations forms={data.forms} loading={loading} onRefresh={reload}/>}
    {page==='team'&&user.role==='admin'&&<Team api={api} revision={revision} onChanged={reload}/>}

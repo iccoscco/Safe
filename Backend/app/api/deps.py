@@ -1,6 +1,8 @@
 """Dependencias de autenticación para personal (JWT) y dispositivos (token opaco)."""
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 import jwt
 from fastapi import Depends, HTTPException, status
@@ -9,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.models import Device, Participant, StaffUser
+from app.models import AppSession, Device, Participant, StaffUser
 from app.services.security import decode_staff_token, sha256_hex
 
 bearer = HTTPBearer(auto_error=False)
@@ -48,6 +50,20 @@ def require_roles(*roles: str) -> Callable:
         return staff
 
     return _dep
+
+
+async def current_app_account_id(
+    creds: HTTPAuthorizationCredentials | None = Depends(bearer),
+    session: AsyncSession = Depends(get_session),
+) -> uuid.UUID:
+    if creds is None or not creds.credentials.startswith("app_"):
+        raise _UNAUTH
+    account_id = await session.scalar(select(AppSession.account_id).where(
+        AppSession.token_hash == sha256_hex(creds.credentials), AppSession.expires_at > datetime.now(UTC),
+    ))
+    if account_id is None:
+        raise _UNAUTH
+    return account_id
 
 
 @dataclass

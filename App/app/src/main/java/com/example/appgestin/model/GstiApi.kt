@@ -24,6 +24,7 @@ data class ResponseAck(val supportResources: Boolean)
 data class SensorAck(val accepted: Int, val duplicate: Int, val rejected: Int, val reasons: List<String> = emptyList())
 data class StudyInstrument(val code: String, val name: String, val administration: String)
 data class StudyMetric(val code: String, val description: String, val unit: String)
+enum class StudyRequestStatus { NONE, PENDING, APPROVED, DECLINED, WITHDRAWN }
 
 class ApiException(val status: Int, message: String) : Exception(message)
 
@@ -59,6 +60,12 @@ class GstiApi(private val server: String) {
 
     suspend fun checkPersonalSession(token: String) {
         exchange("GET", "/mobile/auth/me", token, null)
+    }
+
+    suspend fun studyRequest(token: String, contactEmail: String? = null): StudyRequestStatus {
+        val body = contactEmail?.let { JSONObject().put("contact_email", it) }
+        val result = request(if (body == null) "GET" else "POST", "/mobile/auth/study-request", token, body)
+        return StudyRequestStatus.valueOf(result.getString("status").uppercase(Locale.ROOT))
     }
 
     private suspend fun authenticate(path: String, installation: MobileInstallation, credentials: JSONObject): Session {
