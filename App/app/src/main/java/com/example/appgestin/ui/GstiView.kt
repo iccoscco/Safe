@@ -483,9 +483,9 @@ private fun ChatPage(controller: GstiController, pageScroll: ScrollState, onReso
     if (showInfo) {
         AlertDialog(
             onDismissRequest = { showInfo = false },
-            title = { Text("Cómo funciona el chat") },
+            title = { Text("Chat de apoyo de Safe") },
             text = {
-                Text("DeepSeek recibe tu mensaje y parte de la conversación reciente para responder. " +
+                Text("Safe comparte tu mensaje y parte de la conversación reciente con un servicio externo de IA para responderte. " +
                     "Evita incluir nombres, datos de contacto o información que te identifique. " +
                     "Safe no guarda el chat. Al salir de esta pantalla se borra la conversación de la app.")
             },

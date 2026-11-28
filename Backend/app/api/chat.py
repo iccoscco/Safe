@@ -77,8 +77,11 @@ async def chat(body: ChatRequest, response: Response, subject: str = Depends(cha
         reply = await support_chat.complete([message.model_dump() for message in body.messages],
                                             api_key=api_key, model=settings.deepseek_model)
     except support_chat.ContentFiltered:
-        return ChatReply(reply="No pude responder a ese mensaje. Si necesitas apoyo, abre Recursos de ayuda.",
-                         support_resources=True)
+        return ChatReply(
+            reply="Gracias por escribir. Si te parece, podemos centrarnos en cómo te sientes ahora y qué apoyo "
+                  "te vendría bien. También puedes abrir Recursos de ayuda para buscar apoyo humano.",
+            support_resources=True,
+        )
     except support_chat.ChatUnavailable:
         raise HTTPException(503, "El chat no pudo responder. Intenta más tarde o abre Recursos de ayuda.") from None
     return ChatReply(reply=reply)

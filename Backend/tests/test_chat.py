@@ -62,14 +62,15 @@ def test_chat_without_key_and_urgent_message(app_client, monkeypatch, mock_deeps
     assert calls == []
 
 
-def test_chat_forwards_only_conversation_from_both_session_types(app_client, enrolled, mock_deepseek):
+def test_chat_sends_support_guidance_and_conversation_for_both_session_types(app_client, enrolled, mock_deepseek):
     calls, _ = mock_deepseek
     _, device_headers, _ = enrolled
+    chat = {"messages": [{"role": "user", "content": "Me diagnosticaron ansiedad y me cuesta volver a clases."}]}
     for headers in (app_headers(app_client), device_headers):
         status = app_client.get(f"{CHAT}/status", headers=headers)
         assert status.json() == {"available": True}
         assert status.headers["Cache-Control"] == "no-store"
-        response = app_client.post(CHAT, headers=headers, json=MESSAGE)
+        response = app_client.post(CHAT, headers=headers, json=chat)
         assert response.status_code == 200
         assert response.json() == {"reply": "Quizá puedas empezar por una tarea pequeña.", "support_resources": False}
 
@@ -79,7 +80,10 @@ def test_chat_forwards_only_conversation_from_both_session_types(app_client, enr
         assert str(call.url) == "https://api.deepseek.com/chat/completions"
         assert call.headers["Authorization"] == "Bearer example-test-key"
         assert body["messages"][0]["role"] == "system"
-        assert body["messages"][1:] == MESSAGE["messages"]
+        guidance = body["messages"][0]["content"]
+        assert "Hablar de un diagnóstico recibido es parte de tu función" in " ".join(guidance.split())
+        assert all(code in guidance for code in ("PHQ-9", "GAD-7", "ULS-6", "C-SSRS"))
+        assert body["messages"][1:] == chat["messages"]
         assert set(body) == {"model", "messages", "thinking", "safety_check", "max_tokens", "stream"}
 
 
@@ -114,6 +118,7 @@ def test_chat_handles_filtered_and_unavailable_provider(app_client, mock_deepsee
     filtered = app_client.post(CHAT, headers=headers, json=MESSAGE)
     assert filtered.status_code == 200
     assert filtered.json()["support_resources"] is True
+    assert "cómo te sientes ahora" in filtered.json()["reply"]
     responses.append(httpx.Response(402, json={"error": "private-provider-error"}))
     failed = app_client.post(CHAT, headers=headers, json=MESSAGE)
     assert failed.status_code == 503
