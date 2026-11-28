@@ -12,6 +12,8 @@ services:
     envVars:
       - key: ENVIRONMENT
         value: staging
+      - key: CORS_ORIGINS
+        value: '["https://safe-dashboard-pearl.vercel.app","http://localhost:5173","http://localhost:3000"]'
       - key: RENDER_DATABASE_URL
         fromDatabase:
           name: safe-db

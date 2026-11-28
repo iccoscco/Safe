@@ -1,6 +1,8 @@
 """Prepara PostgreSQL y arranca la API en un servicio Docker de Render."""
 
+import asyncio
 import os
+import secrets
 import subprocess
 import sys
 
@@ -12,6 +14,7 @@ from sqlalchemy.engine import make_url
 def main() -> None:
     owner_url = make_url(os.environ.pop("RENDER_DATABASE_URL"))
     api_password = os.environ.pop("GSTI_API_PASSWORD")
+    admin_email = os.environ.pop("GSTI_INITIAL_ADMIN_EMAIL", "").strip()
     if not api_password:
         raise RuntimeError("GSTI_API_PASSWORD debe tener un valor")
 
@@ -34,6 +37,14 @@ def main() -> None:
 
     api_url = owner_url.set(drivername="postgresql+asyncpg", username=role, password=api_password)
     os.environ["DATABASE_URL"] = api_url.render_as_string(hide_password=False)
+    if admin_email:
+        if not os.environ.get("GOOGLE_CLIENT_ID"):
+            raise RuntimeError("GSTI_INITIAL_ADMIN_EMAIL requiere GOOGLE_CLIENT_ID")
+        from scripts.create_admin import create_staff_user
+
+        if asyncio.run(create_staff_user(admin_email, "Administración de Safe", "admin", secrets.token_urlsafe(48))):
+            print("Cuenta administradora inicial creada para Google.", flush=True)
+
     os.execv(
         sys.executable,
         [

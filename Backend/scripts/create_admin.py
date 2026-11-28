@@ -12,7 +12,7 @@ import os
 import secrets
 import sys
 
-from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 
 from app.config import get_settings
 from app.db import dispose_engine, get_sessionmaker
@@ -20,15 +20,20 @@ from app.models import StaffUser
 from app.services.security import hash_password
 
 
-async def main(email: str, name: str, role: str, password: str) -> None:
-    async with get_sessionmaker()() as session:
-        if await session.scalar(select(StaffUser).where(StaffUser.email == email.lower())):
-            print(f"Ya existe {email}", file=sys.stderr)
-            sys.exit(1)
-        session.add(StaffUser(email=email.lower(), full_name=name, role=role, password_hash=hash_password(password)))
-        await session.commit()
-    await dispose_engine()
-    print(f"Usuario {role} creado: {email}")
+async def create_staff_user(email: str, name: str, role: str, password: str) -> bool:
+    statement = (
+        insert(StaffUser)
+        .values(email=email.lower(), full_name=name, role=role, password_hash=hash_password(password))
+        .on_conflict_do_nothing(index_elements=[StaffUser.email])
+        .returning(StaffUser.id)
+    )
+    try:
+        async with get_sessionmaker()() as session:
+            created = await session.scalar(statement)
+            await session.commit()
+            return created is not None
+    finally:
+        await dispose_engine()
 
 
 if __name__ == "__main__":
@@ -46,4 +51,6 @@ if __name__ == "__main__":
         pwd = os.environ.get("GSTI_ADMIN_PASSWORD") or getpass.getpass("Contraseña (mín. 12): ")
     if len(pwd) < 12:
         sys.exit("La contraseña debe tener al menos 12 caracteres")
-    asyncio.run(main(args.email, args.name, args.role, pwd))
+    if not asyncio.run(create_staff_user(args.email, args.name, args.role, pwd)):
+        sys.exit(f"Ya existe {args.email}")
+    print(f"Usuario {args.role} creado: {args.email}")
