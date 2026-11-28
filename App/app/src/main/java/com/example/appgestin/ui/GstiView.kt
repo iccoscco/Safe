@@ -684,8 +684,6 @@ private fun AccountPage(creating: Boolean, busy: Boolean, error: String?, onSubm
     val canSubmit = !busy && email.isNotBlank() && passwordValid
     val submit = { if (canSubmit) { keyboard?.hide(); onSubmit(email, password) } }
     Spacer(Modifier.height(26.dp))
-    IconTile("heart", 66)
-    Spacer(Modifier.height(24.dp))
     Heading("Bienvenido a Safe", "Un espacio para conectar contigo y cuidar tu bienestar.")
     Glass(Modifier.fillMaxWidth()) {
         Column {
