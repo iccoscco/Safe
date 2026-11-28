@@ -26,6 +26,7 @@ import com.example.appgestin.model.ApiException
 import com.example.appgestin.model.ChatMessage
 import com.example.appgestin.model.ChatReply
 import com.example.appgestin.model.EmaPrompt
+import com.example.appgestin.model.FitProMetric
 import com.example.appgestin.model.GstiApi
 import com.example.appgestin.model.HealthConnectCollector
 import com.example.appgestin.model.Questionnaire
@@ -49,7 +50,7 @@ import org.json.JSONArray
 import com.example.appgestin.model.parseQuestionnaire
 import java.util.UUID
 
-enum class Page { Login, Register, Home, CheckIn, Questionnaire, Study, StudyRequest, Health, Resources, Settings }
+enum class Page { Login, Register, Home, CheckIn, Questionnaire, Study, StudyRequest, Health, Smartwatch, Resources, Settings }
 
 data class AppState(
     val page: Page = Page.Login,
@@ -67,6 +68,7 @@ data class AppState(
     val hasPendingResponse: Boolean = false,
     val hasPendingSensorBatch: Boolean = false,
     val healthAvailable: Boolean = false,
+    val hasSmartwatch: Boolean? = null,
     val remindersEnabled: Boolean = false,
     val notificationsAllowed: Boolean = false,
     val automaticHealthAvailable: Boolean = false,
@@ -87,6 +89,7 @@ class GstiController(context: Context, private val scope: CoroutineScope) {
     private val background = StudyBackground(appContext)
     private var session: Session? = runCatching { store.activeAccountSession(server) }.getOrNull()
     private var requestedPromptId: String? = null
+    private var smartwatchReturnPage = Page.Settings
 
     var state by mutableStateOf(session?.let(::signedInState) ?: AppState())
         private set
@@ -104,6 +107,7 @@ class GstiController(context: Context, private val scope: CoroutineScope) {
         hasPendingResponse = current.participantCode != null && runCatching { store.pendingPayload() != null }.getOrDefault(false),
         hasPendingSensorBatch = current.participantCode != null && runCatching { store.pendingSensorPayload() != null }.getOrDefault(false),
         healthAvailable = current.participantCode != null && runCatching { health.isAvailable() }.getOrDefault(false),
+        hasSmartwatch = store.smartwatchChoice(current),
         questionnaires = cachedForms()
     )
 
@@ -439,6 +443,29 @@ class GstiController(context: Context, private val scope: CoroutineScope) {
         if (!state.studyParticipant) return
         state = state.copy(page = Page.Health, error = null, notice = null)
         refreshBackgroundSettings()
+    }
+
+    fun showSmartwatch() {
+        if (session == null) return
+        smartwatchReturnPage = state.page
+        state = state.copy(page = Page.Smartwatch, error = null, notice = null)
+    }
+
+    fun closeSmartwatch() {
+        if (state.page == Page.Smartwatch) state = state.copy(page = smartwatchReturnPage)
+    }
+
+    fun setSmartwatchChoice(hasSmartwatch: Boolean) {
+        val current = session ?: return
+        store.setSmartwatchChoice(current, hasSmartwatch)
+        state = state.copy(hasSmartwatch = hasSmartwatch)
+    }
+
+    internal suspend fun checkFitPro(): List<FitProMetric> {
+        val current = session
+        check(current != null && current.participantCode != null && state.hasSmartwatch == true &&
+            activeStudySession(store) == current) { "Activa la participación en el estudio para comprobar los datos." }
+        return health.fitProMetrics()
     }
 
     fun refreshBackgroundSettings() {

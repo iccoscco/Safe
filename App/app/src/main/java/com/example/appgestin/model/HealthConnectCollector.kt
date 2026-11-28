@@ -3,11 +3,13 @@ package com.example.appgestin.model
 import android.content.Context
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.HealthConnectFeatures
+import androidx.health.connect.client.aggregate.AggregateMetric
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.permission.HealthPermission.Companion.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.records.metadata.DataOrigin
 import androidx.health.connect.client.request.AggregateGroupByDurationRequest
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.time.TimeRangeFilter
@@ -20,9 +22,12 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.UUID
 
+internal enum class FitProMetric { Steps, Sleep, HeartRate }
+
 /** Reads only explicitly granted health data; never reads GPS or app names. */
 class HealthConnectCollector(private val context: Context) {
     companion object {
+        const val FITPRO_PACKAGE = "cn.xiaofengkj.fitpro"
         val permissions = setOf(
             HealthPermission.getReadPermission(StepsRecord::class),
             HealthPermission.getReadPermission(SleepSessionRecord::class),
@@ -42,6 +47,31 @@ class HealthConnectCollector(private val context: Context) {
     suspend fun hasBackgroundPermissions(): Boolean = isBackgroundAvailable() &&
         HealthConnectClient.getOrCreate(context).permissionController.getGrantedPermissions()
             .containsAll(backgroundPermissions)
+
+    internal suspend fun fitProMetrics(): List<FitProMetric> {
+        check(isAvailable()) { "Health Connect no está disponible en este dispositivo." }
+        val client = HealthConnectClient.getOrCreate(context)
+        val granted = client.permissionController.getGrantedPermissions()
+        val metrics = buildMap<FitProMetric, AggregateMetric<*>> {
+            if (HealthPermission.getReadPermission(StepsRecord::class) in granted) {
+                put(FitProMetric.Steps, StepsRecord.COUNT_TOTAL)
+            }
+            if (HealthPermission.getReadPermission(SleepSessionRecord::class) in granted) {
+                put(FitProMetric.Sleep, SleepSessionRecord.SLEEP_DURATION_TOTAL)
+            }
+            if (HealthPermission.getReadPermission(HeartRateRecord::class) in granted) {
+                put(FitProMetric.HeartRate, HeartRateRecord.BPM_AVG)
+            }
+        }
+        check(metrics.isNotEmpty()) { "Autoriza al menos un tipo de dato en Health Connect para comprobar FitPro." }
+        val now = Instant.now()
+        val result = client.aggregate(AggregateRequest(
+            metrics = metrics.values.toSet(),
+            timeRangeFilter = TimeRangeFilter.between(now.minus(Duration.ofDays(7)), now),
+            dataOriginFilter = setOf(DataOrigin(FITPRO_PACKAGE))
+        ))
+        return metrics.keys.filter { metric -> result[metrics.getValue(metric)] != null }
+    }
 
     suspend fun collectLastDay(): JSONObject {
         check(isAvailable()) { "Health Connect no está disponible o necesita actualizarse." }

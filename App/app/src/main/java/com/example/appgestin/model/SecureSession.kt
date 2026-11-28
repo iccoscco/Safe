@@ -91,6 +91,20 @@ class SecureSession(context: Context) {
 
     private fun studyKey(session: Session, key: String) = "$key:${session.server}:${requireNotNull(session.participantCode)}"
 
+    fun smartwatchChoice(session: Session): Boolean? {
+        val key = smartwatchKey(session)
+        return if (preferences.contains(key)) preferences.getBoolean(key, false) else null
+    }
+
+    fun setSmartwatchChoice(session: Session, hasSmartwatch: Boolean) {
+        preferences.edit().putBoolean(smartwatchKey(session), hasSmartwatch).apply()
+    }
+
+    private fun smartwatchKey(session: Session): String {
+        val owner = session.appAccountId?.let { "account:$it" } ?: "participant:${requireNotNull(session.participantCode)}"
+        return "has_smartwatch:${session.server}:$owner"
+    }
+
     fun pendingPayload(): String? = preferences.getString("pending_payload", null)?.let(::decrypt)
 
     fun setPendingPayload(payload: String?) {

@@ -1,6 +1,8 @@
 package com.example.appgestin.ui
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Build
@@ -26,6 +28,7 @@ import kotlinx.coroutines.withContext
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.health.connect.client.PermissionController
+import androidx.health.connect.client.HealthConnectClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -53,6 +56,7 @@ import com.example.appgestin.controller.AppState
 import com.example.appgestin.controller.GstiController
 import com.example.appgestin.controller.Page
 import com.example.appgestin.model.EmaPrompt
+import com.example.appgestin.model.FitProMetric
 import com.example.appgestin.model.ApiException
 import com.example.appgestin.model.CHAT_MESSAGE_LIMIT
 import com.example.appgestin.model.ChatMessage
@@ -77,7 +81,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.core.content.ContextCompat
 import android.content.pm.PackageManager
@@ -96,7 +102,11 @@ fun GstiView(state: AppState, controller: GstiController) {
     LaunchedEffect(state.page) { if (!mainPage || state.page == Page.CheckIn) chatOpen = false }
     BackHandler(state.page == Page.Register || mainPage && (chatOpen || state.page != Page.Home)) {
         chatOpen = false
-        if (state.page == Page.Register) controller.showLogin() else controller.goHome()
+        when (state.page) {
+            Page.Register -> controller.showLogin()
+            Page.Smartwatch -> controller.closeSmartwatch()
+            else -> controller.goHome()
+        }
     }
     Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFFF9FCFF), Color(0xFFE4F2FF))))) {
         Canvas(Modifier.fillMaxSize()) {
@@ -145,6 +155,7 @@ fun GstiView(state: AppState, controller: GstiController) {
                         Page.CheckIn -> CheckInPage(state.selectedPrompt, state.busy, state.error, state.studyParticipant,
                             controller::submitCheckIn, controller::showResources)
                         Page.Health -> HealthPage(state, controller)
+                        Page.Smartwatch -> SmartwatchPage(state, controller)
                         Page.Resources -> {
                             if (state.error != null) Message(state.error)
                             if (state.notice != null) Message(state.notice, true)
@@ -166,7 +177,7 @@ fun GstiView(state: AppState, controller: GstiController) {
                     NavItem("Inicio", "home", !chatOpen && state.page == Page.Home, Modifier.weight(1f)) { chatOpen = false; controller.goHome() }
                     NavItem("Cuestionarios", "form", !chatOpen && state.page in listOf(Page.Study, Page.Questionnaire), Modifier.weight(1f)) { chatOpen = false; controller.showStudy() }
                     NavItem("Chat", "chat", chatOpen, Modifier.weight(1f)) { chatOpen = true }
-                    NavItem("Perfil", "profile", !chatOpen && state.page == Page.Settings, Modifier.weight(1f)) { chatOpen = false; controller.showSettings() }
+                    NavItem("Perfil", "profile", !chatOpen && state.page in listOf(Page.Settings, Page.Smartwatch), Modifier.weight(1f)) { chatOpen = false; controller.showSettings() }
                 }
             }
         }
@@ -623,6 +634,7 @@ private fun HealthPage(state: AppState, controller: GstiController) {
         controller.setAutomaticHealthEnabled(true)
     }
     Heading("Conecta tus\ndatos de salud","Sincroniza tu información desde Health Connect cuando tú lo decidas.")
+    ProfileAction("Smartwatch", "Configura tu reloj y comprueba sus datos", "link", controller::showSmartwatch)
     Glass(Modifier.fillMaxWidth()) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             IconTile("link",60);Spacer(Modifier.width(16.dp))
@@ -659,6 +671,118 @@ private fun HealthPage(state: AppState, controller: GstiController) {
     } else if (state.healthAvailable) {
         Text("Este dispositivo permite la sincronización manual.", color = muted, fontSize = 12.sp)
     }
+}
+
+@Composable
+private fun SmartwatchPage(state: AppState, controller: GstiController) {
+    Heading("Smartwatch", "Elige si usas un reloj inteligente con este teléfono.")
+    Glass(Modifier.fillMaxWidth()) {
+        Column {
+            Text("¿Tienes un smartwatch?", color = ink, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FilterChip(selected = state.hasSmartwatch == true, onClick = { controller.setSmartwatchChoice(true) },
+                    label = { Text("Sí, tengo") })
+                FilterChip(selected = state.hasSmartwatch == false, onClick = { controller.setSmartwatchChoice(false) },
+                    label = { Text("No tengo") })
+            }
+        }
+    }
+    Spacer(Modifier.height(14.dp))
+    when (state.hasSmartwatch) {
+        true -> FitProSetup(state, controller)
+        false -> Text("Puedes usar Safe sin un reloj.", color = muted, fontSize = 13.sp)
+        null -> Unit
+    }
+    Spacer(Modifier.height(16.dp))
+    SoftAction("Volver", Modifier.fillMaxWidth(), controller::closeSmartwatch)
+}
+
+@Composable
+private fun FitProSetup(state: AppState, controller: GstiController) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var checkMessage by remember { mutableStateOf<String?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    val permissions = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) {
+        scope.launch {
+            try {
+                val labels = controller.checkFitPro().map { metric ->
+                    when (metric) {
+                        FitProMetric.Steps -> "pasos"
+                        FitProMetric.Sleep -> "sueño"
+                        FitProMetric.HeartRate -> "pulso"
+                    }
+                }
+                checkMessage = if (labels.isEmpty()) {
+                    "No encontramos datos de FitPro en los últimos 7 días entre los permisos concedidos. " +
+                        "Revisa si FitPro puede compartir datos con Health Connect."
+                } else {
+                    "Health Connect recibió de FitPro: ${labels.joinToString(", ")}. " +
+                        "Puedes enviarlos desde Datos de salud."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalStateException) {
+                checkMessage = e.message ?: "No se pudo comprobar FitPro."
+            } catch (_: Exception) {
+                checkMessage = "No se pudo comprobar FitPro. Revisa los permisos de Safe en Health Connect."
+            } finally {
+                checking = false
+            }
+        }
+    }
+    Glass(Modifier.fillMaxWidth()) {
+        Column {
+            Text("Relojes con FitPro", color = ink, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Text("Vincula tu reloj por Bluetooth en FitPro. Si FitPro comparte datos con Health Connect, Safe puede leerlos.",
+                color = muted, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 6.dp, bottom = 12.dp))
+            MainButton("Abrir FitPro") {
+                val launch = context.packageManager.getLaunchIntentForPackage(HealthConnectCollector.FITPRO_PACKAGE)
+                val store = Intent(Intent.ACTION_VIEW,
+                    Uri.parse("https://play.google.com/store/apps/details?id=${HealthConnectCollector.FITPRO_PACKAGE}"))
+                if (!(launch != null && openExternalActivity(context, launch)) && !openExternalActivity(context, store)) {
+                    checkMessage = "Busca FitPro en Google Play y vuelve a Safe cuando el reloj esté vinculado."
+                }
+            }
+            if (state.studyParticipant) {
+                TextButton(onClick = {
+                    if (!openExternalActivity(context, Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS))) {
+                        checkMessage = "Busca Health Connect en los ajustes de tu teléfono."
+                    }
+                }) { Text("Abrir Health Connect") }
+                OutlinedButton(
+                    onClick = {
+                        checking = true
+                        checkMessage = null
+                        permissions.launch(HealthConnectCollector.permissions)
+                    },
+                    enabled = !checking && state.healthAvailable,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(if (checking) "Comprobando…" else "Comprobar datos de FitPro") }
+                if (!state.healthAvailable) {
+                    Text("Configura Health Connect en tu teléfono para comprobar FitPro.",
+                        color = muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                }
+            } else {
+                Text("La sincronización en Safe se habilita al participar en el estudio.",
+                    color = muted, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp))
+            }
+            checkMessage?.let {
+                Text(it, color = ink, fontSize = 13.sp, lineHeight = 19.sp,
+                    modifier = Modifier.padding(top = 12.dp).semantics { liveRegion = LiveRegionMode.Polite })
+            }
+        }
+    }
+}
+
+private fun openExternalActivity(context: Context, intent: Intent): Boolean = try {
+    context.startActivity(intent)
+    true
+} catch (_: ActivityNotFoundException) {
+    false
+} catch (_: SecurityException) {
+    false
 }
 
 @Composable
@@ -903,6 +1027,7 @@ private fun ProfileScreen(state: AppState, controller: GstiController) {
     } else {
         ProfileAction("Solicitar participar", "Envía o consulta tu solicitud", "form", controller::showStudyRequest)
     }
+    ProfileAction("Smartwatch", "Indica si usas un reloj inteligente", "link", controller::showSmartwatch)
     ProfileAction("Recursos de ayuda", "Información y opciones de apoyo", "help", controller::showResources)
     Text("Tu foto y los datos de este perfil se guardan únicamente en este teléfono.",
         color = muted, fontSize = 11.sp, lineHeight = 17.sp, modifier = Modifier.padding(vertical = 10.dp))
