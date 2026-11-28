@@ -1,5 +1,7 @@
 """Autenticación y gestión del personal (dashboard)."""
-from fastapi import APIRouter, Depends, HTTPException, status
+import secrets
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,8 +12,9 @@ from app.db import get_session
 from app.models import StaffUser
 from app.schemas import GoogleLoginIn, LoginIn, LoginOptionsOut, StaffCreateIn, StaffOut, TokenOut
 from app.services.audit import audit
+from app.services.auth_limits import clear_password_limit, limit_password, limit_source
 from app.services.google_sign_in import checked_google_identity
-from app.services.security import STAFF_ROLES, create_staff_token, hash_password, verify_password
+from app.services.security import STAFF_ROLES, create_staff_token, hash_password, hash_password_async, verify_password_async
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -35,16 +38,19 @@ async def login_options() -> LoginOptionsOut:
 
 
 @router.post("/login", response_model=TokenOut)
-async def login(body: LoginIn, session: AsyncSession = Depends(get_session)) -> TokenOut:
+async def login(body: LoginIn, request: Request, session: AsyncSession = Depends(get_session)) -> TokenOut:
+    reservation = await limit_password(request, "staff-password", body.email)
     staff = await session.scalar(select(StaffUser).where(StaffUser.email == body.email.lower()))
-    ok = verify_password(body.password, staff.password_hash if staff else _DUMMY_HASH)
+    ok = await verify_password_async(body.password, staff.password_hash if staff else _DUMMY_HASH)
     if staff is None or not ok or not staff.is_active:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Correo o contraseña incorrectos")
+    await clear_password_limit(session, reservation)
     return await _issue_session(session, staff, "password")
 
 
 @router.post("/google", response_model=TokenOut)
-async def google_login(body: GoogleLoginIn, session: AsyncSession = Depends(get_session)) -> TokenOut:
+async def google_login(body: GoogleLoginIn, request: Request, session: AsyncSession = Depends(get_session)) -> TokenOut:
+    await limit_source(request, "staff-google")
     identity = await checked_google_identity(body.credential, body.verifier)
     if not identity.authoritative_email:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "No se pudo verificar esta cuenta de Google")
@@ -83,13 +89,17 @@ async def create_staff(
     admin: StaffUser = Depends(require_roles("admin")),
     session: AsyncSession = Depends(get_session),
 ) -> StaffUser:
+    if body.google_only and not get_settings().google_client_id:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Configura el cliente web de Google para crear este acceso")
+    password = secrets.token_urlsafe(48) if body.google_only else body.password
     user = StaffUser(email=body.email.lower(), full_name=body.full_name, role=body.role,
-                     password_hash=hash_password(body.password))
+                     password_hash=await hash_password_async(password))
     session.add(user)
     try:
         await session.flush()
     except IntegrityError:
         raise HTTPException(status.HTTP_409_CONFLICT, "Ya existe un usuario con ese correo") from None
-    audit(session, admin.id, "staff.create", "staff", str(user.id), role=body.role)
+    audit(session, admin.id, "staff.create", "staff", str(user.id), role=body.role,
+          method="google" if body.google_only else "password")
     await session.commit()
     return user

@@ -12,6 +12,8 @@ services:
     envVars:
       - key: ENVIRONMENT
         value: staging
+      - key: FORWARDED_ALLOW_IPS
+        value: "127.0.0.1,10.0.0.0/8"
       - key: CORS_ORIGINS
         value: '["https://safe-dashboard-pearl.vercel.app","http://localhost:5173","http://localhost:3000"]'
       - key: RENDER_DATABASE_URL

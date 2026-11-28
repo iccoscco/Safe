@@ -4,7 +4,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,7 +24,7 @@ from app.schemas import (
 from app.services import crypto
 from app.services.audit import audit
 from app.services.ema import build_schedule
-from app.services.security import hash_password, new_enrollment_code, sha256_hex
+from app.services.security import hash_password_async, new_enrollment_code, sha256_hex
 
 router = APIRouter(prefix="/participants", tags=["participants"])
 
@@ -62,7 +61,7 @@ async def _save_app_access(
     elif account.email_hmac != email_hash:
         raise HTTPException(status.HTTP_409_CONFLICT, "Usa el correo que ya se autorizó para este participante")
     if access.password is not None:
-        account.password_hash = await run_in_threadpool(hash_password, access.password)
+        account.password_hash = await hash_password_async(access.password)
     try:
         await session.flush()
     except IntegrityError:

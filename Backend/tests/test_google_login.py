@@ -117,6 +117,16 @@ def test_google_login_disabled_without_client_id(app_client, monkeypatch):
     assert app_client.post(GOOGLE_LOGIN, json={"credential": "unused", "verifier": str(uuid.uuid4())}).status_code == 503
 
 
+def test_admin_can_create_google_only_staff_access(app_client, staff_tokens, google_credential):
+    email = "pilot-google-clinician@gmail.com"
+    payload = {"email": email, "full_name": "Profesional de prueba", "role": "clinician", "google_only": True}
+    response = app_client.post("/api/v1/auth/staff", headers=staff_tokens["admin"], json=payload)
+    assert response.status_code == 201, response.text
+    login = app_client.post(GOOGLE_LOGIN, json=google_credential(email, "pilot-google-only-staff"))
+    assert login.status_code == 200 and login.json()["role"] == "clinician"
+    assert app_client.post("/api/v1/auth/login", json={"email": email, "password": "some-long-password"}).status_code == 401
+
+
 def test_mobile_google_login_matches_an_authorized_participant(app_client, staff_tokens, google_credential, sql):
     from app.services.crypto import participant_google_hmac
 

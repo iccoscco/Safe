@@ -5,7 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +18,7 @@ from app.schemas import (
     QuestionnaireIn, SensorBatchIn,
 )
 from app.services.audit import audit
+from app.services.auth_limits import limit_source
 from app.services.ingest import BatchConflict, ingest_batch
 from app.services.questionnaires import ResponseConflict, submit_response
 from app.services.scoring import ScoringError
@@ -28,7 +29,10 @@ MAX_DEVICES_PER_PARTICIPANT = 3
 
 
 @router.post("/devices/register", response_model=DeviceRegisterOut, status_code=201)
-async def register_device(body: DeviceRegisterIn, session: AsyncSession = Depends(get_session)) -> DeviceRegisterOut:
+async def register_device(
+    body: DeviceRegisterIn, request: Request, session: AsyncSession = Depends(get_session),
+) -> DeviceRegisterOut:
+    await limit_source(request, "device-register", registration=True)
     code_hash = sha256_hex(normalize_enrollment_code(body.enrollment_code))
     p = await session.scalar(select(Participant).where(Participant.enrollment_code_hash == code_hash)
                              .with_for_update())

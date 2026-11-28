@@ -15,3 +15,7 @@ scripts/models_saved/
 
 # Configuración de Docker específica de esta máquina
 docker-compose.override.yml
+
+# Respaldos de PostgreSQL (guardar fuera del repositorio)
+*.dump
+*.dump.age

@@ -12,6 +12,15 @@ TS = TIMESTAMP(timezone=True)
 
 
 # ------------------------------------------------------------------ admin
+class AuthAttempt(Base):
+    __tablename__ = "auth_attempts"
+    __table_args__ = {"schema": "admin"}
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    attempts: Mapped[int] = mapped_column(Integer)
+    expires_at: Mapped[datetime] = mapped_column(TS)
+
+
 class StaffUser(Base):
     __tablename__ = "staff_users"
     __table_args__ = {"schema": "admin"}

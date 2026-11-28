@@ -208,8 +208,23 @@ export function AlertList({ api, revision, onChanged, onSelect }) {
 
 export function Team({ api, revision, onChanged }) {
  const [values,setValues]=useState({email:'',full_name:'',role:'clinician',password:''});const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [success,setSuccess]=useState('');
+ const [method, setMethod] = useState('password');
  const { data, error: listError, loading } = useApiQuery(api, '/auth/staff', revision);
- async function submit(e){e.preventDefault();setBusy(true);setError('');setSuccess('');try{const user=await api('/auth/staff',{method:'POST',body:values});setSuccess(`Acceso creado para ${user.email} · ${roleLabel(user.role)}.`);setValues({email:'',full_name:'',role:'clinician',password:''});onChanged();}catch(e){setError(errorText(e));}finally{setBusy(false);}}
+ async function submit(event) {
+   event.preventDefault();
+   setBusy(true);
+   setError('');
+   setSuccess('');
+   const { password, ...account } = values;
+   const body = { ...account, ...(method === 'google' ? { google_only: true } : { password }) };
+   try {
+     const user = await api('/auth/staff', { method: 'POST', body });
+     setSuccess(`Acceso creado para ${user.email} · ${roleLabel(user.role)}.`);
+     setValues({email:'',full_name:'',role:'clinician',password:''});
+     onChanged();
+   } catch (problem) { setError(errorText(problem)); }
+   finally { setBusy(false); }
+ }
  return <><div className="page-heading"><div><h1>Accesos del equipo</h1><p>Consulta las cuentas de personal y sus permisos.</p></div></div>
   <div className="team-layout">
     <section className="card management-card"><h2>Personal registrado</h2><ErrorBox>{listError}</ErrorBox>
@@ -218,6 +233,22 @@ export function Team({ api, revision, onChanged }) {
           <td>{roleLabel(member.role)}</td><td><Badge tone={member.is_active ? 'green' : 'neutral'}>{member.is_active ? 'Activo' : 'Inactivo'}</Badge></td></tr>)}</tbody></table></div>}
       {!data?.length && !listError && <Empty>{loading ? 'Cargando personal…' : 'No hay cuentas de personal.'}</Empty>}
     </section>
-    <form onSubmit={submit} className="card team-form stack-form"><h2>Nuevo acceso</h2><ErrorBox>{error}</ErrorBox>{success&&<div className="inline-note" role="status">{success}</div>}<Field label="Nombre completo" required minLength={2} maxLength={120} value={values.full_name} onChange={e=>setValues({...values,full_name:e.target.value})}/><Field label="Correo" type="email" required value={values.email} onChange={e=>setValues({...values,email:e.target.value})}/><Field label="Rol"><select value={values.role} onChange={e=>setValues({...values,role:e.target.value})}>{['clinician','researcher','admin'].map(role=><option key={role} value={role}>{roleLabel(role)}</option>)}</select></Field><Field label="Contraseña inicial (mínimo 12 caracteres)" type="password" autoComplete="new-password" required minLength={12} value={values.password} onChange={e=>setValues({...values,password:e.target.value})}/><Button primary type="submit" disabled={busy}>{busy?'Creando…':'Crear acceso'}</Button></form>
+    <form onSubmit={submit} className="card team-form stack-form">
+      <h2>Nuevo acceso</h2>
+      <ErrorBox>{error}</ErrorBox>
+      {success && <div className="inline-note" role="status">{success}</div>}
+      <Field label="Nombre completo" required minLength={2} maxLength={120} value={values.full_name} onChange={e=>setValues({...values,full_name:e.target.value})}/>
+      <Field label="Correo" type="email" required value={values.email} onChange={e=>setValues({...values,email:e.target.value})}/>
+      <Field label="Rol"><select value={values.role} onChange={e=>setValues({...values,role:e.target.value})}>
+        {['clinician','researcher','admin'].map(role=><option key={role} value={role}>{roleLabel(role)}</option>)}
+      </select></Field>
+      <Field label="Método de acceso"><select value={method} onChange={event => {
+        setMethod(event.target.value);
+        setValues({ ...values, password: '' });
+      }}><option value="password">Correo y contraseña</option><option value="google">Google</option></select></Field>
+      {method === 'password' && <Field label="Contraseña inicial (mínimo 12 caracteres)" type="password"
+        autoComplete="new-password" required minLength={12} value={values.password} onChange={e=>setValues({...values,password:e.target.value})}/>}
+      <Button primary type="submit" disabled={busy}>{busy?'Creando…':'Crear acceso'}</Button>
+    </form>
   </div></>;
 }

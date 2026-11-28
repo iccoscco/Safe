@@ -1,12 +1,15 @@
 """Configuración central leída de variables de entorno (.env)."""
 from functools import lru_cache
 
-from pydantic import Field, field_validator
+from cryptography.fernet import Fernet
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True,
+    )
 
     app_name: str = "GSTI Backend"
     environment: str = "development"
@@ -34,6 +37,32 @@ class Settings(BaseSettings):
     identity_encryption_key: str = ""
     # Secreto para el HMAC del código de estudiante (búsqueda sin descifrar).
     identity_hmac_key: str = "dev-only-hmac-key-change-me"
+
+    auth_account_attempts: int = Field(default=5, ge=1)
+    auth_account_window_seconds: int = Field(default=900, ge=1)
+    auth_source_attempts: int = Field(default=60, ge=1)
+    auth_registration_attempts: int = Field(default=15, ge=1)
+    auth_source_window_seconds: int = Field(default=300, ge=1)
+
+    @model_validator(mode="after")
+    def require_deployed_secrets(self):
+        if self.environment.strip().lower() not in {"staging", "pilot", "production"}:
+            return self
+        secrets = {
+            "JWT_SECRET": self.jwt_secret,
+            "IDENTITY_HMAC_KEY": self.identity_hmac_key,
+            "IDENTITY_ENCRYPTION_KEY": self.identity_encryption_key,
+        }
+        for name, value in secrets.items():
+            if len(value.strip()) < 32 or value.startswith("dev-only"):
+                raise ValueError(f"Configura un valor seguro para {name}")
+        if len(set(secrets.values())) != len(secrets):
+            raise ValueError("Usa secretos distintos para la firma y las claves de identidad")
+        try:
+            Fernet(self.identity_encryption_key.encode())
+        except ValueError:
+            raise ValueError("IDENTITY_ENCRYPTION_KEY debe ser una clave Fernet válida") from None
+        return self
 
     # Zona horaria del estudio: define el inicio de la persona-semana.
     study_timezone: str = "America/Lima"

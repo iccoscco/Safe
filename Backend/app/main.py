@@ -34,13 +34,17 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     app.add_middleware(CORSMiddleware, allow_origins=s.cors_origins, allow_credentials=False,
-                       allow_methods=["*"], allow_headers=["Authorization", "Content-Type"])
+                       allow_methods=["*"], allow_headers=["Authorization", "Content-Type"],
+                       expose_headers=["Retry-After"])
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
         path = request.url.path
-        if (path.startswith(f"{API_PREFIX}/mobile/auth/") or path.endswith("/app-access")
-                or (path == f"{API_PREFIX}/participants" and request.method == "POST")):
+        credential_post = request.method == "POST" and path in {
+            f"{API_PREFIX}/auth/staff", f"{API_PREFIX}/auth/login", f"{API_PREFIX}/auth/google",
+            f"{API_PREFIX}/devices/register", f"{API_PREFIX}/participants",
+        }
+        if credential_post or path.startswith(f"{API_PREFIX}/mobile/auth/") or path.endswith("/app-access"):
             return JSONResponse({"detail": [
                 {"loc": err["loc"], "msg": err["msg"], "type": err["type"]} for err in exc.errors()
             ]}, status_code=422)

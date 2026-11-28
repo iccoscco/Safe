@@ -3,8 +3,7 @@ import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from anyio import CapacityLimiter, to_thread
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -18,13 +17,13 @@ from app.models import AppAccount, AppSession, Device, Participant, ParticipantA
 from app.schemas import (
     AppLoginOut, DeviceRegisterOut, MobileGoogleLoginIn, MobileInstallationIn, MobilePasswordLoginIn, MobileRegisterIn,
 )
+from app.services.auth_limits import clear_password_limit, limit_password, limit_source
 from app.services.crypto import app_email_hmac, app_google_hmac, participant_email_hmac, participant_google_hmac
 from app.services.google_sign_in import checked_google_identity
-from app.services.security import hash_password, new_device_token, sha256_hex, verify_password
+from app.services.security import hash_password, hash_password_async, new_device_token, sha256_hex, verify_password_async
 
 router = APIRouter(prefix="/mobile/auth", tags=["mobile auth"])
 _DUMMY_HASH = hash_password("participant-timing-placeholder")
-_PASSWORD_WORK = CapacityLimiter(4)
 _APP_SESSION_TTL = timedelta(days=30)
 _APP_TOKEN_PREFIX = "app_"
 
@@ -120,8 +119,11 @@ async def _resume_personal_account(
 
 
 @router.post("/register", response_model=AppLoginOut, status_code=201)
-async def register(body: MobileRegisterIn, session: AsyncSession = Depends(get_session)) -> AppLoginOut:
-    password_hash = await to_thread.run_sync(hash_password, body.password, limiter=_PASSWORD_WORK)
+async def register(
+    body: MobileRegisterIn, request: Request, session: AsyncSession = Depends(get_session),
+) -> AppLoginOut:
+    await limit_source(request, "mobile-register", registration=True)
+    password_hash = await hash_password_async(body.password)
     account_id = await session.scalar(insert(AppAccount).values(
         password_email_hmac=app_email_hmac(body.email), password_hash=password_hash,
     ).on_conflict_do_nothing(index_elements=[AppAccount.password_email_hmac]).returning(AppAccount.id))
@@ -132,31 +134,34 @@ async def register(body: MobileRegisterIn, session: AsyncSession = Depends(get_s
 
 @router.post("/login", response_model=DeviceRegisterOut | AppLoginOut)
 async def password_login(
-    body: MobilePasswordLoginIn,
+    body: MobilePasswordLoginIn, request: Request,
     previous_device: HTTPAuthorizationCredentials | None = Depends(bearer),
     session: AsyncSession = Depends(get_session),
 ) -> DeviceRegisterOut | AppLoginOut:
+    reservation = await limit_password(request, "mobile-password", body.email)
     study_account = await _find_participant_account(session, body.email)
     account = await session.scalar(select(AppAccount).where(AppAccount.password_email_hmac == app_email_hmac(body.email)))
     study_hash = study_account.password_hash if study_account else None
     personal_hash = account.password_hash if account else None
     # Una solicitud fallida hace el mismo trabajo para correos con y sin cuenta del estudio.
-    study_ok = await to_thread.run_sync(verify_password, body.password, study_hash or _DUMMY_HASH, limiter=_PASSWORD_WORK)
-    personal_ok = await to_thread.run_sync(verify_password, body.password, personal_hash or _DUMMY_HASH,
-                                          limiter=_PASSWORD_WORK)
+    study_ok = await verify_password_async(body.password, study_hash or _DUMMY_HASH)
+    personal_ok = await verify_password_async(body.password, personal_hash or _DUMMY_HASH)
     if study_account is not None and study_hash and study_ok:
+        await clear_password_limit(session, reservation)
         return await _start_study_session(session, study_account, body, previous_device, method="password")
     if account is None or not personal_hash or not personal_ok:
         raise _denied()
+    await clear_password_limit(session, reservation)
     return await _resume_personal_account(session, account.id, body, previous_device, method="password")
 
 
 @router.post("/google", response_model=DeviceRegisterOut | AppLoginOut)
 async def google_login(
-    body: MobileGoogleLoginIn,
+    body: MobileGoogleLoginIn, request: Request,
     previous_device: HTTPAuthorizationCredentials | None = Depends(bearer),
     session: AsyncSession = Depends(get_session),
 ) -> DeviceRegisterOut | AppLoginOut:
+    await limit_source(request, "mobile-google")
     identity = await checked_google_identity(body.credential, body.verifier)
     if identity.authoritative_email:
         study_account = await _find_participant_account(session, identity.email)

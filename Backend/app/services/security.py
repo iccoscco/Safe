@@ -4,12 +4,14 @@ import secrets
 from datetime import UTC, datetime, timedelta
 
 import jwt
+from anyio import CapacityLimiter, to_thread
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 
 from app.config import get_settings
 
 _ph = PasswordHasher()
+_password_work = CapacityLimiter(3)
 JWT_ALG = "HS256"
 STAFF_ROLES = {"admin", "clinician", "researcher"}
 
@@ -26,6 +28,14 @@ def verify_password(password: str, password_hash: str) -> bool:
         return _ph.verify(password_hash, password)
     except VerificationError:
         return False
+
+
+async def hash_password_async(password: str) -> str:
+    return await to_thread.run_sync(hash_password, password, limiter=_password_work)
+
+
+async def verify_password_async(password: str, password_hash: str) -> bool:
+    return await to_thread.run_sync(verify_password, password, password_hash, limiter=_password_work)
 
 
 def create_staff_token(staff_id: str, role: str) -> str:

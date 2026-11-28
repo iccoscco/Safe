@@ -47,7 +47,16 @@ class StaffCreateIn(BaseModel):
     email: EmailStr
     full_name: str = Field(min_length=2, max_length=120)
     role: Role
-    password: str = Field(min_length=12)
+    password: str | None = Field(default=None, min_length=12)
+    google_only: bool = False
+
+    @model_validator(mode="after")
+    def validate_login_method(self):
+        if self.google_only == (self.password is not None):
+            raise ValueError("Elige acceso con Google o indica una contraseña inicial")
+        if self.google_only and self.role == "service":
+            raise ValueError("Las cuentas de servicio requieren contraseña")
+        return self
 
 
 class StaffOut(ORM):

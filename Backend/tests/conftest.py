@@ -63,6 +63,8 @@ def app_client(db_dsn):
     os.environ["DB_NULL_POOL"] = "true"
     os.environ["IDENTITY_ENCRYPTION_KEY"] = Fernet.generate_key().decode()
     os.environ["JWT_SECRET"] = "test-secret-test-secret-test-secret-123"
+    os.environ["AUTH_SOURCE_ATTEMPTS"] = "1000"
+    os.environ["AUTH_REGISTRATION_ATTEMPTS"] = "1000"
     from app.config import get_settings
 
     get_settings.cache_clear()

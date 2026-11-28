@@ -59,6 +59,10 @@ def app_google_hmac(subject: str) -> str:
     return _identity_hmac(f"app-google:{subject}")
 
 
+def auth_attempt_hmac(scope: str, value: str) -> str:
+    return _identity_hmac(f"auth-attempt:{scope}:{value}")
+
+
 def _identity_hmac(value: str) -> str:
     key = get_settings().identity_hmac_key.encode()
     return hmac.new(key, value.encode("utf-8"), hashlib.sha256).hexdigest()
