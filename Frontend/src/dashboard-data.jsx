@@ -36,6 +36,7 @@ const healthMetrics = {
   sleep_minutes: { label: 'Sueño', unit: 'min' },
 };
 const healthValue = new Intl.NumberFormat('es-PE', { maximumFractionDigits: 1 });
+const healthSources = { fitpro: 'FitPro · smartwatch', gadgetbridge: 'Gadgetbridge · smartwatch' };
 
 export function ParticipantHealth({ code, api, revision }) {
   const [metric, setMetric] = useState('steps');
@@ -44,7 +45,7 @@ export function ParticipantHealth({ code, api, revision }) {
   const path = `/participants/${encodeURIComponent(code)}/health-observations?metric=${metric}&page=${page}&size=${size}`;
   const { data, loading, error } = useApiQuery(api, path, revision);
   return <section aria-label="Datos de salud">
-    <div className="manage-heading"><div><h3>Health Connect</h3><p>Mediciones recibidas del teléfono. Hora de Lima.</p></div></div>
+    <div className="manage-heading"><div><h3>Mediciones de salud</h3><p>Origen y hora de cada registro. Hora de Lima.</p></div></div>
     <div className="detail-nav" role="group" aria-label="Métrica de salud">
       {Object.entries(healthMetrics).map(([key, option]) => (
         <Button key={key} aria-pressed={metric === key}
@@ -53,9 +54,10 @@ export function ParticipantHealth({ code, api, revision }) {
     </div>
     <ErrorBox>{error}</ErrorBox>
     {data?.items.length > 0 && <div className="table-wrap"><table>
-      <thead><tr><th scope="col">MEDICIÓN</th><th scope="col">INICIO</th><th scope="col">FIN</th><th scope="col">RECIBIDO</th></tr></thead>
+      <thead><tr><th scope="col">MEDICIÓN</th><th scope="col">ORIGEN</th><th scope="col">INICIO</th><th scope="col">FIN</th><th scope="col">RECIBIDO</th></tr></thead>
       <tbody>{data.items.map(item => <tr key={item.id}>
         <td>{healthValue.format(item.value)} {healthMetrics[metric].unit}</td>
+        <td>{healthSources[item.source] ?? 'Health Connect'}</td>
         <td>{dateTime(item.window_start)}</td>
         <td>{dateTime(item.window_end)}</td>
         <td>{dateTime(item.received_at)}</td>

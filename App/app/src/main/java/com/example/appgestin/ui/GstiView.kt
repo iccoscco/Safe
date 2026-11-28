@@ -56,7 +56,6 @@ import com.example.appgestin.controller.AppState
 import com.example.appgestin.controller.GstiController
 import com.example.appgestin.controller.Page
 import com.example.appgestin.model.EmaPrompt
-import com.example.appgestin.model.FitProMetric
 import com.example.appgestin.model.ApiException
 import com.example.appgestin.model.CHAT_MESSAGE_LIMIT
 import com.example.appgestin.model.ChatMessage
@@ -690,7 +689,7 @@ private fun SmartwatchPage(state: AppState, controller: GstiController) {
     }
     Spacer(Modifier.height(14.dp))
     when (state.hasSmartwatch) {
-        true -> FitProSetup(state, controller)
+        true -> WearableSetup(state, controller)
         false -> Text("Puedes usar Safe sin un reloj.", color = muted, fontSize = 13.sp)
         null -> Unit
     }
@@ -699,7 +698,7 @@ private fun SmartwatchPage(state: AppState, controller: GstiController) {
 }
 
 @Composable
-private fun FitProSetup(state: AppState, controller: GstiController) {
+private fun WearableSetup(state: AppState, controller: GstiController) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var checkMessage by remember { mutableStateOf<String?>(null) }
@@ -707,26 +706,25 @@ private fun FitProSetup(state: AppState, controller: GstiController) {
     val permissions = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) {
         scope.launch {
             try {
-                val labels = controller.checkFitPro().map { metric ->
-                    when (metric) {
-                        FitProMetric.Steps -> "pasos"
-                        FitProMetric.Sleep -> "sueño"
-                        FitProMetric.HeartRate -> "pulso"
-                    }
+                val sources = listOf(
+                    "Gadgetbridge" to HealthConnectCollector.GADGETBRIDGE_PACKAGE,
+                    "FitPro" to HealthConnectCollector.FITPRO_PACKAGE
+                ).mapNotNull { (name, packageName) ->
+                    name.takeIf { controller.checkWearable(packageName) }
                 }
-                checkMessage = if (labels.isEmpty()) {
-                    "No encontramos datos de FitPro en los últimos 7 días entre los permisos concedidos. " +
-                        "Revisa si FitPro puede compartir datos con Health Connect."
+                checkMessage = if (sources.isEmpty()) {
+                    "No encontramos pasos del reloj en Health Connect en los últimos 7 días. " +
+                        "Comprueba que el reloj esté sincronizado y que su app pueda compartir pasos."
                 } else {
-                    "Health Connect recibió de FitPro: ${labels.joinToString(", ")}. " +
-                        "Puedes enviarlos desde Datos de salud."
+                    "Health Connect recibió pasos de ${sources.joinToString(" y ")}. " +
+                        "Puedes enviarlos o activar el envío automático desde Datos de salud."
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IllegalStateException) {
-                checkMessage = e.message ?: "No se pudo comprobar FitPro."
+                checkMessage = e.message ?: "No se pudieron comprobar los pasos del reloj."
             } catch (_: Exception) {
-                checkMessage = "No se pudo comprobar FitPro. Revisa los permisos de Safe en Health Connect."
+                checkMessage = "Revisa que Safe tenga permiso para leer pasos en Health Connect."
             } finally {
                 checking = false
             }
@@ -734,8 +732,8 @@ private fun FitProSetup(state: AppState, controller: GstiController) {
     }
     Glass(Modifier.fillMaxWidth()) {
         Column {
-            Text("Relojes con FitPro", color = ink, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            Text("Vincula tu reloj por Bluetooth en FitPro. Si FitPro comparte datos con Health Connect, Safe puede leerlos.",
+            Text("Conexión del reloj", color = ink, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Text("Vincula el reloj en su app. Con Gadgetbridge puedes compartir pasos en Health Connect al sincronizar.",
                 color = muted, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 6.dp, bottom = 12.dp))
             MainButton("Abrir FitPro") {
                 val launch = context.packageManager.getLaunchIntentForPackage(HealthConnectCollector.FITPRO_PACKAGE)
@@ -745,6 +743,14 @@ private fun FitProSetup(state: AppState, controller: GstiController) {
                     checkMessage = "Busca FitPro en Google Play y vuelve a Safe cuando el reloj esté vinculado."
                 }
             }
+            TextButton(onClick = {
+                val launch = context.packageManager.getLaunchIntentForPackage(HealthConnectCollector.GADGETBRIDGE_PACKAGE)
+                val download = Intent(Intent.ACTION_VIEW,
+                    Uri.parse("https://f-droid.org/packages/${HealthConnectCollector.GADGETBRIDGE_PACKAGE}/"))
+                if (!(launch != null && openExternalActivity(context, launch)) && !openExternalActivity(context, download)) {
+                    checkMessage = "Busca Gadgetbridge en F-Droid y vuelve a Safe después de vincular el reloj."
+                }
+            }) { Text("Abrir Gadgetbridge") }
             if (state.studyParticipant) {
                 TextButton(onClick = {
                     if (!openExternalActivity(context, Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS))) {
@@ -755,13 +761,13 @@ private fun FitProSetup(state: AppState, controller: GstiController) {
                     onClick = {
                         checking = true
                         checkMessage = null
-                        permissions.launch(HealthConnectCollector.permissions)
+                        permissions.launch(setOf(HealthConnectCollector.stepsPermission))
                     },
                     enabled = !checking && state.healthAvailable,
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text(if (checking) "Comprobando…" else "Comprobar datos de FitPro") }
+                ) { Text(if (checking) "Comprobando…" else "Comprobar pasos del reloj") }
                 if (!state.healthAvailable) {
-                    Text("Configura Health Connect en tu teléfono para comprobar FitPro.",
+                    Text("Configura Health Connect en tu teléfono para comprobar los pasos.",
                         color = muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
                 }
             } else {

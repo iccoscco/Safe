@@ -41,6 +41,8 @@ async def _metric_catalog(session: AsyncSession) -> dict[str, MetricDefinition]:
 def _validate(obs: ObservationIn, m: MetricDefinition | None, now: datetime, skew: timedelta) -> str | None:
     if m is None:
         return f"métrica desconocida: {obs.metric}"
+    if obs.source in ("fitpro", "gadgetbridge") and obs.metric != "steps":
+        return "La fuente del reloj se admite para pasos"
     if obs.window_end <= obs.window_start:
         return "window_end debe ser posterior a window_start"
     lo, hi = _WINDOW_RULES[m.granularity]

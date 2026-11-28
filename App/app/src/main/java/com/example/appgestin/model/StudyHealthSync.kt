@@ -25,7 +25,9 @@ internal object StudyHealthSync {
         }
 
         val pending = store.pendingSensorPayload()
-        val batch = if (pending != null) JSONObject(pending) else health.collectLastDay()
+        val batch = if (pending != null) JSONObject(pending) else health.collectLastDay(
+            includeWearableSteps = store.smartwatchChoice(session) == true
+        )
         if (!isActive() || (automatic && !health.hasBackgroundPermissions())) return@withLock null
         if (batch.getJSONArray("observations").length() == 0) return@withLock null
         if (pending == null) store.setPendingSensorPayload(batch.toString())

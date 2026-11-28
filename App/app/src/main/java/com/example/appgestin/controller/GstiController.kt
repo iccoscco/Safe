@@ -26,7 +26,6 @@ import com.example.appgestin.model.ApiException
 import com.example.appgestin.model.ChatMessage
 import com.example.appgestin.model.ChatReply
 import com.example.appgestin.model.EmaPrompt
-import com.example.appgestin.model.FitProMetric
 import com.example.appgestin.model.GstiApi
 import com.example.appgestin.model.HealthConnectCollector
 import com.example.appgestin.model.Questionnaire
@@ -461,11 +460,11 @@ class GstiController(context: Context, private val scope: CoroutineScope) {
         state = state.copy(hasSmartwatch = hasSmartwatch)
     }
 
-    internal suspend fun checkFitPro(): List<FitProMetric> {
+    internal suspend fun checkWearable(packageName: String): Boolean {
         val current = session
         check(current != null && current.participantCode != null && state.hasSmartwatch == true &&
             activeStudySession(store) == current) { "Activa la participación en el estudio para comprobar los datos." }
-        return health.fitProMetrics()
+        return health.hasWearableSteps(packageName)
     }
 
     fun refreshBackgroundSettings() {

@@ -220,6 +220,7 @@ class DeviceOut(ORM):
 class HealthObservationOut(ORM):
     id: int
     value: float
+    source: str
     window_start: datetime
     window_end: datetime
     received_at: datetime
@@ -227,7 +228,7 @@ class HealthObservationOut(ORM):
 
 class ObservationIn(BaseModel):
     metric: str = Field(examples=["steps"])
-    source: str = Field(pattern=r"^[a-z0-9_]{2,40}$", examples=["health_connect"])
+    source: str = Field(pattern=r"^[a-z0-9_]{2,40}$", examples=["health_connect", "gadgetbridge", "fitpro"])
     window_start: AwareDatetime
     window_end: AwareDatetime
     value: float

@@ -187,6 +187,33 @@ def test_person_week_view_aggregates(app_client, enrolled, sql):
     assert wk[0] == 2 and wk[1] == 4800
 
 
+def test_watch_steps_appear_with_source_and_feed_model_without_overlap(app_client, enrolled, staff_tokens):
+    code, device, _ = enrolled
+    day = lima_midnight(7)
+    observations = (
+        blocks("steps", "health_connect", day, 2, 120)
+        + blocks("steps", "fitpro", day, 1, 90)
+        + blocks("steps", "fitpro", day + timedelta(minutes=60), 1, 60)
+        + blocks("steps", "gadgetbridge", day, 1, 110)
+        + blocks("heart_rate_mean", "fitpro", day, 1, 72)
+    )
+    ack = app_client.post("/api/v1/ingest/sensors", headers=device, json={
+        "batch_id": new_id(), "observations": observations,
+    })
+    assert ack.status_code == 202
+    assert ack.json()["accepted"] == 5 and ack.json()["rejected"] == 1
+
+    clinical = app_client.get(f"/api/v1/participants/{code}/health-observations", headers=staff_tokens["admin"])
+    assert clinical.status_code == 200
+    assert [(item["source"], item["value"]) for item in clinical.json()["items"]] == [
+        ("fitpro", 60), ("health_connect", 120), ("gadgetbridge", 110), ("fitpro", 90), ("health_connect", 120),
+    ]
+    features = app_client.get("/api/v1/features/person-week", headers=staff_tokens["service"])
+    row, = [item for item in features.json() if item["participant_code"] == code]
+    assert row["steps_daily_mean"] == 290
+    assert row["n_days_sensed"] == 1
+
+
 # ------------------------------------------------------------------ cuestionarios y alertas
 def test_phq9_positive_creates_alert_but_device_sees_no_score(app_client, enrolled, staff_tokens):
     code, dev, _ = enrolled

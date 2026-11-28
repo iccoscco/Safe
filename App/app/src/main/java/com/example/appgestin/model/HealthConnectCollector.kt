@@ -3,7 +3,6 @@ package com.example.appgestin.model
 import android.content.Context
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.HealthConnectFeatures
-import androidx.health.connect.client.aggregate.AggregateMetric
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.permission.HealthPermission.Companion.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
 import androidx.health.connect.client.records.HeartRateRecord
@@ -22,14 +21,14 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.UUID
 
-internal enum class FitProMetric { Steps, Sleep, HeartRate }
-
 /** Reads only explicitly granted health data; never reads GPS or app names. */
 class HealthConnectCollector(private val context: Context) {
     companion object {
         const val FITPRO_PACKAGE = "cn.xiaofengkj.fitpro"
+        const val GADGETBRIDGE_PACKAGE = "nodomain.freeyourgadget.gadgetbridge"
+        val stepsPermission = HealthPermission.getReadPermission(StepsRecord::class)
         val permissions = setOf(
-            HealthPermission.getReadPermission(StepsRecord::class),
+            stepsPermission,
             HealthPermission.getReadPermission(SleepSessionRecord::class),
             HealthPermission.getReadPermission(HeartRateRecord::class)
         )
@@ -48,32 +47,21 @@ class HealthConnectCollector(private val context: Context) {
         HealthConnectClient.getOrCreate(context).permissionController.getGrantedPermissions()
             .containsAll(backgroundPermissions)
 
-    internal suspend fun fitProMetrics(): List<FitProMetric> {
+    internal suspend fun hasWearableSteps(packageName: String): Boolean {
         check(isAvailable()) { "Health Connect no está disponible en este dispositivo." }
         val client = HealthConnectClient.getOrCreate(context)
         val granted = client.permissionController.getGrantedPermissions()
-        val metrics = buildMap<FitProMetric, AggregateMetric<*>> {
-            if (HealthPermission.getReadPermission(StepsRecord::class) in granted) {
-                put(FitProMetric.Steps, StepsRecord.COUNT_TOTAL)
-            }
-            if (HealthPermission.getReadPermission(SleepSessionRecord::class) in granted) {
-                put(FitProMetric.Sleep, SleepSessionRecord.SLEEP_DURATION_TOTAL)
-            }
-            if (HealthPermission.getReadPermission(HeartRateRecord::class) in granted) {
-                put(FitProMetric.HeartRate, HeartRateRecord.BPM_AVG)
-            }
-        }
-        check(metrics.isNotEmpty()) { "Autoriza al menos un tipo de dato en Health Connect para comprobar FitPro." }
+        check(stepsPermission in granted) { "Autoriza la lectura de pasos en Health Connect para comprobar el reloj." }
         val now = Instant.now()
         val result = client.aggregate(AggregateRequest(
-            metrics = metrics.values.toSet(),
+            metrics = setOf(StepsRecord.COUNT_TOTAL),
             timeRangeFilter = TimeRangeFilter.between(now.minus(Duration.ofDays(7)), now),
-            dataOriginFilter = setOf(DataOrigin(FITPRO_PACKAGE))
+            dataOriginFilter = setOf(DataOrigin(packageName))
         ))
-        return metrics.keys.filter { metric -> result[metrics.getValue(metric)] != null }
+        return result[StepsRecord.COUNT_TOTAL] != null
     }
 
-    suspend fun collectLastDay(): JSONObject {
+    suspend fun collectLastDay(includeWearableSteps: Boolean = false): JSONObject {
         check(isAvailable()) { "Health Connect no está disponible o necesita actualizarse." }
         val client = HealthConnectClient.getOrCreate(context)
         check(client.permissionController.getGrantedPermissions().containsAll(permissions)) {
@@ -103,6 +91,23 @@ class HealthConnectCollector(private val context: Context) {
             }
         }
 
+        if (includeWearableSteps) for ((packageName, source) in listOf(
+            FITPRO_PACKAGE to "fitpro", GADGETBRIDGE_PACKAGE to "gadgetbridge"
+        )) {
+            val watchBuckets = client.aggregateGroupByDuration(AggregateGroupByDurationRequest(
+                metrics = setOf(StepsRecord.COUNT_TOTAL),
+                timeRangeFilter = TimeRangeFilter.between(start, end),
+                timeRangeSlicer = Duration.ofMinutes(30),
+                dataOriginFilter = setOf(DataOrigin(packageName))
+            ))
+            watchBuckets.forEach { bucket ->
+                val steps = bucket.result[StepsRecord.COUNT_TOTAL]
+                if (steps != null && steps in 0L..8000L) {
+                    observations.put(observation("steps", bucket.startTime, bucket.endTime, steps, source))
+                }
+            }
+        }
+
         // A fixed overnight interval matches the backend's 1–18 h "night" window.
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
@@ -127,10 +132,11 @@ class HealthConnectCollector(private val context: Context) {
         }
     }
 
-    private fun observation(metric: String, start: Instant, end: Instant, value: Number) =
+    private fun observation(metric: String, start: Instant, end: Instant, value: Number,
+        source: String = "health_connect") =
         JSONObject().apply {
             put("metric", metric)
-            put("source", "health_connect")
+            put("source", source)
             put("window_start", start.toString())
             put("window_end", end.toString())
             put("value", value)

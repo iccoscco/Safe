@@ -218,13 +218,15 @@ async def health_observations(
     participant = await get_participant(session, code)
     filters = (
         SensorObservation.participant_id == participant.id,
-        SensorObservation.source == "health_connect",
+        SensorObservation.source.in_(
+            ("health_connect", "fitpro", "gadgetbridge") if metric == "steps" else ("health_connect",)
+        ),
         SensorObservation.metric == metric,
     )
     response.headers["Cache-Control"] = "private, no-store"
     total = await session.scalar(select(func.count()).select_from(SensorObservation).where(*filters))
     rows = await session.scalars(
-        select(SensorObservation).where(*filters).order_by(SensorObservation.window_start.desc())
+        select(SensorObservation).where(*filters).order_by(SensorObservation.window_start.desc(), SensorObservation.id.desc())
         .offset((page - 1) * size).limit(size)
     )
     return PageOut(items=[HealthObservationOut.model_validate(row) for row in rows], total=total)
