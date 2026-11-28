@@ -2,7 +2,7 @@
 from functools import lru_cache
 
 from cryptography.fernet import Fernet
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -43,6 +43,11 @@ class Settings(BaseSettings):
     auth_source_attempts: int = Field(default=60, ge=1)
     auth_registration_attempts: int = Field(default=15, ge=1)
     auth_source_window_seconds: int = Field(default=300, ge=1)
+
+    deepseek_api_key: SecretStr = SecretStr("")
+    deepseek_model: str = "deepseek-flash"
+    chat_requests_per_account_per_minute: int = Field(default=6, ge=1)
+    chat_requests_per_day: int = Field(default=100, ge=1)
 
     @model_validator(mode="after")
     def require_deployed_secrets(self):

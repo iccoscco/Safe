@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from app.api import auth, devices, mobile_auth, participants, staff, study_requests, ws
+from app.api import auth, chat, devices, mobile_auth, participants, staff, study_requests, ws
 from app.config import get_settings
 from app.db import dispose_engine, get_sessionmaker
 
@@ -40,6 +40,8 @@ def create_app() -> FastAPI:
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
         path = request.url.path
+        if path in {f"{API_PREFIX}/mobile/chat", f"{API_PREFIX}/mobile/chat/"}:
+            return JSONResponse({"detail": "El mensaje o el historial del chat no es válido."}, status_code=422)
         credential_post = request.method == "POST" and path in {
             f"{API_PREFIX}/auth/staff", f"{API_PREFIX}/auth/login", f"{API_PREFIX}/auth/google",
             f"{API_PREFIX}/devices/register", f"{API_PREFIX}/participants",
@@ -50,7 +52,7 @@ def create_app() -> FastAPI:
             ]}, status_code=422)
         return await request_validation_exception_handler(request, exc)
 
-    for r in (auth.router, participants.router, devices.router, mobile_auth.router, staff.router):
+    for r in (auth.router, participants.router, devices.router, mobile_auth.router, staff.router, chat.router):
         app.include_router(r, prefix=API_PREFIX)
     app.include_router(study_requests.mobile_router, prefix=API_PREFIX)
     app.include_router(study_requests.staff_router, prefix=API_PREFIX)

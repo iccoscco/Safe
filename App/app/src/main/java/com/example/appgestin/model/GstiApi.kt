@@ -25,6 +25,9 @@ data class SensorAck(val accepted: Int, val duplicate: Int, val rejected: Int, v
 data class StudyInstrument(val code: String, val name: String, val administration: String)
 data class StudyMetric(val code: String, val description: String, val unit: String)
 enum class StudyRequestStatus { NONE, PENDING, APPROVED, DECLINED, WITHDRAWN }
+const val CHAT_MESSAGE_LIMIT = 1200
+data class ChatMessage(val content: String, val user: Boolean)
+data class ChatReply(val reply: String, val supportResources: Boolean)
 
 class ApiException(val status: Int, message: String) : Exception(message)
 
@@ -60,6 +63,20 @@ class GstiApi(private val server: String) {
 
     suspend fun checkPersonalSession(token: String) {
         exchange("GET", "/mobile/auth/me", token, null)
+    }
+
+    suspend fun chatAvailable(token: String): Boolean =
+        request("GET", "/mobile/chat/status", token, readTimeoutMillis = 45_000).getBoolean("available")
+
+    suspend fun sendChat(token: String, messages: List<ChatMessage>): ChatReply {
+        val history = JSONArray()
+        for (message in messages.takeLast(9)) {
+            history.put(JSONObject().put("role", if (message.user) "user" else "assistant")
+                .put("content", message.content))
+        }
+        val result = request("POST", "/mobile/chat", token, JSONObject().put("messages", history),
+            readTimeoutMillis = 60_000)
+        return ChatReply(result.getString("reply"), result.getBoolean("support_resources"))
     }
 
     suspend fun studyRequest(token: String, contactEmail: String? = null): StudyRequestStatus {
@@ -147,21 +164,21 @@ class GstiApi(private val server: String) {
     }
 
     private suspend fun request(
-        method: String, path: String, token: String?, body: JSONObject? = null
-    ): JSONObject = JSONObject(exchange(method, path, token, body))
+        method: String, path: String, token: String?, body: JSONObject? = null, readTimeoutMillis: Int = 12_000
+    ): JSONObject = JSONObject(exchange(method, path, token, body, readTimeoutMillis))
 
     private suspend fun requestArray(method: String, path: String, token: String?): JSONArray =
         JSONArray(exchange(method, path, token, null))
 
     private suspend fun exchange(
-        method: String, path: String, token: String?, body: JSONObject?
+        method: String, path: String, token: String?, body: JSONObject?, readTimeoutMillis: Int = 12_000
     ): String = withContext(Dispatchers.IO) {
         val connection = (URL("$base/api/v1$path").openConnection() as HttpURLConnection)
         try {
             connection.requestMethod = method
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 12_000
-            connection.readTimeout = 12_000
+            connection.readTimeout = readTimeoutMillis
             connection.setRequestProperty("Accept", "application/json")
             if (token != null) connection.setRequestProperty("Authorization", "Bearer $token")
             if (body != null) {

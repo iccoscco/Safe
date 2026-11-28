@@ -9,6 +9,7 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.graphics.ImageBitmap
@@ -52,6 +53,9 @@ import com.example.appgestin.controller.AppState
 import com.example.appgestin.controller.GstiController
 import com.example.appgestin.controller.Page
 import com.example.appgestin.model.EmaPrompt
+import com.example.appgestin.model.ApiException
+import com.example.appgestin.model.CHAT_MESSAGE_LIMIT
+import com.example.appgestin.model.ChatMessage
 import com.example.appgestin.model.HealthConnectCollector
 import com.example.appgestin.model.StudyRequestStatus
 import com.example.appgestin.model.Questionnaire
@@ -62,6 +66,7 @@ import com.example.appgestin.model.isAvailable
 import com.example.appgestin.model.timestampNow
 
 import androidx.activity.compose.BackHandler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
@@ -121,7 +126,7 @@ fun GstiView(state: AppState, controller: GstiController) {
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(pageScroll)
                     .padding(horizontal = 20.dp).padding(top = 10.dp, bottom = 22.dp)) {
                     if (chatOpen && mainPage) {
-                        ChatPage { chatOpen = false; controller.showResources() }
+                        ChatPage(controller, pageScroll) { chatOpen = false; controller.showResources() }
                     } else when (state.page) {
                         Page.Login, Page.Register -> AccountPage(
                             creating = state.page == Page.Register,
@@ -446,34 +451,110 @@ private fun QuestionnairePage(q:Questionnaire?,busy:Boolean,error:String?,studyP
 }
 
 @Composable
-private fun ChatPage(onResources:()->Unit) {
+private fun ChatPage(controller: GstiController, pageScroll: ScrollState, onResources: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val keyboard = LocalSoftwareKeyboardController.current
     var showInfo by remember { mutableStateOf(false) }
-    var draft by rememberSaveable { mutableStateOf("") }
-    if(showInfo) AlertDialog(onDismissRequest={showInfo=false},title={Text("Chat de apoyo")},
-        text={Text("Esta conversación es un ejemplo del diseño. La conexión del chatbot se añadirá después. Puedes explorar la pantalla y escribir un borrador sin enviarlo.")},
-        confirmButton={TextButton(onClick={showInfo=false}){Text("Entendido")}})
-    Heading("Chat de apoyo","Un espacio para hablar sobre cómo te sientes.")
-    Text("CONVERSACIÓN DE EJEMPLO",color=muted,fontSize=10.sp,letterSpacing=1.sp,modifier=Modifier.padding(bottom=14.dp))
-    Bubble("Hola, estoy aquí para escucharte. ¿Sobre qué te gustaría conversar hoy?",false)
-    Bubble("Me he sentido un poco abrumado últimamente.",true)
-    Bubble("Gracias por compartirlo. ¿Te gustaría contarme un poco más sobre qué ha estado ocurriendo?",false)
-    Bubble("He tenido muchas responsabilidades y me cuesta descansar.",true)
-    Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.weight(1f)){SoftAction("Recursos de ayuda",Modifier.fillMaxWidth(),onResources)}
-        Box(Modifier.weight(1f)){SoftAction("Cómo funciona",Modifier.fillMaxWidth()) {showInfo=true}}
-    }
-    Spacer(Modifier.height(18.dp))
-    Glass(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            androidx.compose.foundation.text.BasicTextField(value=draft,onValueChange={draft=it},
-                modifier=Modifier.weight(1f),textStyle=androidx.compose.ui.text.TextStyle(color=ink,fontSize=13.sp),
-                decorationBox={inner->if(draft.isEmpty())Text("Escribe un mensaje",color=muted,fontSize=13.sp);inner()})
-            Spacer(Modifier.width(8.dp))
-            IconTile("send",36) {showInfo=true}
+    var accepted by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    var messages by remember { mutableStateOf(emptyList<ChatMessage>()) }
+    var available by remember { mutableStateOf<Boolean?>(null) }
+    var refresh by remember { mutableIntStateOf(0) }
+    var sending by remember { mutableStateOf(false) }
+    var showSupport by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(refresh) {
+        available = null
+        error = null
+        try {
+            available = controller.chatAvailable()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = "No se pudo comprobar el estado del chat."
+            available = false
         }
     }
-    Text("Vista de ejemplo. El chat estará disponible al conectar el servicio.",color=muted,fontSize=11.sp,lineHeight=16.sp,modifier=Modifier.padding(top=10.dp))
-    Text("No sustituye ayuda profesional.",color=muted,fontSize=11.sp,modifier=Modifier.padding(top=6.dp))
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) pageScroll.animateScrollTo(pageScroll.maxValue)
+    }
+
+    if (showInfo) {
+        AlertDialog(
+            onDismissRequest = { showInfo = false },
+            title = { Text("Cómo funciona el chat") },
+            text = {
+                Text("DeepSeek recibe tu mensaje y parte de la conversación reciente para responder. " +
+                    "Evita incluir nombres, datos de contacto o información que te identifique. " +
+                    "Safe no guarda el chat. Al salir de esta pantalla se borra la conversación de la app.")
+            },
+            confirmButton = {
+                TextButton(onClick = { if (available == true) accepted = true; showInfo = false }) {
+                    Text(if (accepted || available != true) "Entendido" else "Aceptar y continuar")
+                }
+            },
+            dismissButton = { if (!accepted && available == true) TextButton(onClick = { showInfo = false }) { Text("Cancelar") } }
+        )
+    }
+    Heading("Chat de apoyo", "Apoyo general con IA. En una emergencia, busca ayuda inmediata.")
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        SoftAction("Recursos de ayuda", Modifier.weight(1f), onResources)
+        SoftAction("Cómo funciona", Modifier.weight(1f)) { showInfo = true }
+    }
+    Spacer(Modifier.height(18.dp))
+    if (available != true) {
+        Text(error ?: if (available == null) "Comprobando si el chat está disponible…"
+            else "El chat de apoyo todavía no está disponible.", color = muted)
+        if (available == false) TextButton(onClick = { refresh++ }) { Text("Volver a comprobar") }
+        return
+    }
+    if (!accepted) {
+        Text("Para conversar, primero revisa cómo se comparten tus mensajes.", color = muted)
+        Spacer(Modifier.height(14.dp))
+        MainButton("Empezar conversación") { showInfo = true }
+        return
+    }
+
+    if (messages.isEmpty()) Bubble("Hola. ¿De qué te gustaría hablar hoy?", false)
+    messages.forEach { Bubble(it.content, it.user) }
+    if (showSupport) TextButton(onClick = onResources) { Text("Abrir recursos de ayuda") }
+
+    Glass(Modifier.fillMaxWidth()) {
+        Column {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it.take(CHAT_MESSAGE_LIMIT) },
+                enabled = !sending,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Escribe un mensaje") },
+                maxLines = 4
+            )
+            error?.let { Message(it) }
+            Spacer(Modifier.height(12.dp))
+            MainButton(if (sending) "Respondiendo…" else "Enviar", enabled = !sending && draft.isNotBlank()) {
+                val pending = messages + ChatMessage(draft.trim(), user = true)
+                keyboard?.hide()
+                sending = true
+                error = null
+                scope.launch {
+                    try {
+                        val response = controller.sendChat(pending)
+                        messages = pending + ChatMessage(response.reply, user = false)
+                        showSupport = response.supportResources
+                        draft = ""
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        error = if (e is ApiException && (e.status == 429 || e.status == 503)) e.message
+                            else "No se pudo enviar el mensaje. Intenta de nuevo o abre Recursos de ayuda."
+                    } finally {
+                        sending = false
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

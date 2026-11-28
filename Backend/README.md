@@ -18,6 +18,14 @@ docker compose exec api python -m scripts.create_admin --email tu@unsa.edu.pe --
 - Simular un teléfono con datos sintéticos:
   `python -m scripts.simulate_device --email tu@unsa.edu.pe --password '…' --days 3`
 
+## Chat de apoyo con DeepSeek
+
+En Render, abre el servicio `safe-api`, entra a **Environment** y agrega `DEEPSEEK_API_KEY` con el valor de tu clave. Elige **Save and deploy** cuando el código del chat ya esté desplegado. Para Docker local, coloca la clave en `Backend/.env` y recrea la API con `docker compose up -d api`. La clave queda en el servidor. Una clave vacía mantiene el chat desactivado.
+
+El chat envía a DeepSeek el texto escrito por el usuario y hasta cuatro intercambios recientes, después de que el usuario acepta. Safe no guarda la conversación en su base de datos ni adjunta el perfil, los cuestionarios o los datos de salud. El chat es para apoyo general y el equipo del estudio no recibe alertas desde esta conversación.
+
+DeepSeek cobra por uso. El modelo predeterminado es `deepseek-flash`. `CHAT_REQUESTS_PER_ACCOUNT_PER_MINUTE` y `CHAT_REQUESTS_PER_DAY` limitan las llamadas a seis por cuenta por minuto y a cien para todo Safe por cada ventana de 24 horas, respectivamente.
+
 ## Pruebas
 
 Requieren un PostgreSQL con superusuario (no hace falta que la API esté corriendo):

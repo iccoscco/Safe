@@ -78,3 +78,9 @@ async def limit_password(request: Request, route: str, email: str) -> tuple[str,
 async def clear_password_limit(session: AsyncSession, reservation: tuple[str, datetime]) -> None:
     key, expires = reservation
     await session.execute(delete(AuthAttempt).where(AuthAttempt.key == key, AuthAttempt.expires_at == expires))
+
+
+async def limit_chat(subject: str) -> None:
+    settings = get_settings()
+    await _reserve("chat:account", subject, settings.chat_requests_per_account_per_minute, 60)
+    await _reserve("chat:global", "all", settings.chat_requests_per_day, 24 * 60 * 60)

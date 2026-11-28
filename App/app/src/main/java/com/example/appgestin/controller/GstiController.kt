@@ -23,6 +23,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.example.appgestin.model.DeviceInfo
 import com.example.appgestin.model.ApiException
+import com.example.appgestin.model.ChatMessage
+import com.example.appgestin.model.ChatReply
 import com.example.appgestin.model.EmaPrompt
 import com.example.appgestin.model.GstiApi
 import com.example.appgestin.model.HealthConnectCollector
@@ -542,6 +544,21 @@ class GstiController(context: Context, private val scope: CoroutineScope) {
         }
     }
     fun showSettings() { state = state.copy(page = Page.Settings, error = null) }
+
+    suspend fun chatAvailable(): Boolean = withChatSession { api, token -> api.chatAvailable(token) }
+
+    suspend fun sendChat(messages: List<ChatMessage>): ChatReply =
+        withChatSession { api, token -> api.sendChat(token, messages) }
+
+    private suspend fun <T> withChatSession(call: suspend (GstiApi, String) -> T): T {
+        val current = checkNotNull(session) { "Inicia sesión para usar el chat." }
+        try {
+            return call(GstiApi(current.server), current.token)
+        } catch (e: ApiException) {
+            if (session == current) loseAccess(e)
+            throw e
+        }
+    }
 
     fun showStudyRequest() {
         if (state.busy || session?.appAccountId == null) return
