@@ -63,7 +63,8 @@ export function ParticipantModal({ code, api, user, revision, onClose, onChanged
     </div>
     {panel === 'health' && clinical && <ParticipantHealth code={code} api={api} revision={revision}/>}
     {panel === 'ema' && <ParticipantCalendar code={code} api={api} revision={revision} canManage={enrollRole(user.role) && data.summary.participant.status !== 'withdrawn'} onChanged={onChanged}/>}
-    {panel === 'predictions' && clinical && <PredictionHistory code={code} api={api} revision={revision}/>}
+    {panel === 'predictions' && clinical && <PredictionHistory key={code} code={code} api={api} revision={revision}
+      canEstimate={data.summary.participant.status !== 'withdrawn'}/>}
     {panel === 'summary' && <>
     <div className="detail-stats"><div><small>Dispositivos</small><b>{data.summary.devices}</b></div><div><small>Respuestas totales</small><b>{data.summary.responses_total}</b></div><div><small>Alertas abiertas</small><b>{data.summary.open_alerts}</b></div></div>
     <div className="meta-grid"><div><small>Cohorte</small><b>{data.summary.participant.cohort||'—'}</b></div><div><small>Último contacto</small><b>{dateTime(data.summary.last_seen_at)}</b></div><div><small>Inscripción</small><b>{dateTime(data.summary.participant.enrolled_at)}</b></div><div><small>Consentimiento</small><b>{data.summary.participant.consent_version}</b></div><div><small>Adherencia EMA</small><b>{data.summary.ema_adherence == null ? '—' : new Intl.NumberFormat('es-PE', { style: 'percent', maximumFractionDigits: 1 }).format(data.summary.ema_adherence)}</b></div></div>

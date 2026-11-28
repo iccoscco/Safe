@@ -179,10 +179,39 @@ export function ResponseItems({ code, response, api }) {
 const riskTone = { alto: 'red', moderado: 'amber', bajo: 'green' };
 const percent = new Intl.NumberFormat('es-PE', { style: 'percent', maximumFractionDigits: 1 });
 
-export function PredictionHistory({ code, api, revision }) {
+export function PredictionHistory({ code, api, revision, canEstimate }) {
   const [page, setPage] = useState(1);
-  const { data, error, loading } = useApiQuery(api, `/participants/${encodeURIComponent(code)}/predictions?page=${page}&size=10`, revision);
+  const [estimate, setEstimate] = useState(null);
+  const [estimateError, setEstimateError] = useState('');
+  const [estimating, setEstimating] = useState(false);
+  const path = `/participants/${encodeURIComponent(code)}/predictions`;
+  const { data, error, loading } = useApiQuery(api, `${path}?page=${page}&size=10`, revision);
+
+  async function calculateEstimate() {
+    setEstimating(true);
+    setEstimate(null);
+    setEstimateError('');
+    try {
+      setEstimate(await api(`${path}/estimate`, { method: 'POST', body: {} }));
+    } catch (e) {
+      setEstimateError(errorText(e));
+    } finally {
+      setEstimating(false);
+    }
+  }
+
   return <section aria-label="Historial de predicciones">
+    {canEstimate && <div className="detail-box">
+      <div className="manage-heading">
+        <div><h3>Estimación experimental</h3><p>Modelo entrenado con datos sintéticos. Uso de prueba.</p></div>
+        <Button onClick={calculateEstimate} disabled={estimating}>{estimating ? 'Calculando…' : 'Calcular estimación'}</Button>
+      </div>
+      <ErrorBox>{estimateError}</ErrorBox>
+      {estimate && <div aria-live="polite">
+        <p>Semana del {estimate.week_start} · {estimate.observed_indicators} de {estimate.total_indicators} indicadores registrados</p>
+        <p>Nivel experimental <Badge>{estimate.risk_level}</Badge> · Puntaje para riesgo alto {percent.format(estimate.score)}</p>
+      </div>}
+    </div>}
     <div className="manage-heading"><div><h3>Historial de predicciones</h3><p>Resultados del modelo para revisión profesional.</p></div></div>
     <ErrorBox>{error}</ErrorBox>
     {data?.items.length > 0 && <div className="table-wrap"><table><thead><tr><th>SEMANA</th><th>MODELO</th><th>PUNTAJE</th><th>UMBRAL</th><th>NIVEL REGISTRADO</th></tr></thead>
@@ -203,6 +232,7 @@ const auditLabels = {
   'alert.referred': 'Derivación de alerta', 'alert.closed': 'Cierre de alerta', 'ema.schedule': 'Programación EMA',
   'ema.cancel': 'Cancelación de aviso EMA', 'device.register': 'Registro de dispositivo', 'device.login': 'Inicio de sesión del dispositivo',
   'device.revoke': 'Revocación de dispositivo', 'predictions.store': 'Registro de predicciones',
+  'predictions.estimate': 'Cálculo de estimación experimental',
 };
 const auditTargets = { participant: 'Participante', staff: 'Personal', alert: 'Alerta', device: 'Dispositivo', model: 'Modelo', response: 'Respuesta', study_request: 'Solicitud' };
 

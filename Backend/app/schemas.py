@@ -399,6 +399,17 @@ class PredictionOut(ORM):
     clinical_bypass: bool
 
 
+class ExperimentalPredictionOut(BaseModel):
+    week_start: date
+    model_name: str
+    score: float
+    threshold: float
+    risk_level: RiskLevel
+    observed_indicators: int
+    total_indicators: int
+    training_data: Literal["synthetic"] = "synthetic"
+
+
 class PersonWeekFeatures(BaseModel):
     """Vector de 8 indicadores por persona-semana (artículo 3.10/3.11) y etiqueta de referencia."""
     participant_code: str

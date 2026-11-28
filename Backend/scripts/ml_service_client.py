@@ -40,7 +40,7 @@ def cargar_modelo(path: str | None = None) -> dict:
     return art
 
 
-def construir_predicciones(features: list[dict], art: dict) -> tuple[list[dict], int]:
+def construir_predicciones(features: list[dict], art: dict, *, aplicar_gatillo: bool = True) -> tuple[list[dict], int]:
     """Convierte filas de /features/person-week en el cuerpo de POST /predictions."""
     if not features:
         return [], 0
@@ -52,7 +52,9 @@ def construir_predicciones(features: list[dict], art: dict) -> tuple[list[dict],
 
     payload, n_bypass = [], 0
     for row, p in zip(features, probas):
-        bypass = (row.get("phq9_item9") or 0) > 0 or (row.get("cssrs_level") or 0) >= CSSRS_BYPASS
+        bypass = aplicar_gatillo and (
+            (row.get("phq9_item9") or 0) > 0 or (row.get("cssrs_level") or 0) >= CSSRS_BYPASS
+        )
         n_bypass += bypass
         score = float(p[i_alto])
         if bypass or score >= umbral:

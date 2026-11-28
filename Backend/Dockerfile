@@ -1,14 +1,18 @@
 FROM python:3.12-slim
 
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
+    OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 WORKDIR /srv
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt requirements-ml.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -r requirements-ml.txt
 
+COPY scripts ./scripts
+RUN python -m scripts.generar_datos_sinteticos --output /tmp/safe-model-training.csv \
+    && python -m scripts.entrenamiento_riesgo --csv /tmp/safe-model-training.csv \
+    && rm /tmp/safe-model-training.csv
 COPY app ./app
 COPY migrations ./migrations
-COPY scripts ./scripts
 COPY questionnaires ./questionnaires
 COPY alembic.ini .
 

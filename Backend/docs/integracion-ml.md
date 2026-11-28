@@ -11,9 +11,15 @@ Versión unificada y corregida de la *Guía de Integración Técnica y Tutorial 
 | `scripts/ml_service_client.py` | Microservicio de inferencia: `GET /features/person-week` → predicción → `POST /predictions` |
 | `scripts/models_saved/modelo.joblib` | Modelo entrenado (generado, no se versiona) |
 | `tests/test_ml_inference.py` | Pruebas de etiquetas, entrenamiento, construcción de predicciones e integración con la API |
-| `requirements-ml.txt` | Dependencias del módulo (fuera del contenedor de la API) |
+| `requirements-ml.txt` | Dependencias del módulo en el contenedor de la API y los scripts de ML |
 
-## 2. Flujo
+## Estimación experimental integrada
+
+La imagen Docker entrena e incluye el modelo sintético durante la compilación. Desde **Participante → Predicciones → Calcular estimación**, administración o el equipo clínico pueden pedir el cálculo para la última semana con datos del participante activo. La API devuelve el puntaje, el nivel experimental y el número de indicadores observados. La auditoría registra la consulta. El resultado se muestra en pantalla y queda fuera del historial clínico y de las alertas. Las reglas directas de los cuestionarios conservan su flujo habitual.
+
+Para ejecutar la API fuera de Docker, instala `requirements-ml.txt` y genera el artefacto en `Backend/scripts/models_saved/modelo.joblib` con los comandos de entrenamiento de esta guía.
+
+## 2. Flujo por lotes
 
 1. **Extracción:** el microservicio inicia sesión con una cuenta de rol `service` y llama a `GET /api/v1/features/person-week`. La API lee la vista `analytics.v_person_week_features`: pasos diarios, minutos de sueño, minutos en casa, minutos con uso de apps, PHQ-9, GAD-7, ULS-6 y nivel C-SSRS (los 8 indicadores del modelo), además de `phq9_item9` y la etiqueta `label_high_risk`. Los faltantes llegan como `null`.
 2. **Inferencia:** el pipeline imputa los faltantes, estandariza y devuelve la probabilidad de cada clase. El nivel se asigna así:

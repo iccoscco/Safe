@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import require_roles
 from app.catalog import INSTRUMENTS_BY_CODE
@@ -17,11 +18,11 @@ from app.models import (
     QuestionnaireResponse, SensorObservation, StaffUser, StudyRequest,
 )
 from app.schemas import (
-    DeviceOut, EmaPromptOut, EmaScheduleIn, EnrollmentOut, HealthConnectMetric, HealthObservationOut, IdentityOut,
-    ItemResponseOut, PageOut, ParticipantAccessIn, ParticipantCreateIn, ParticipantOut, ParticipantSummary,
-    PredictionOut, QuestionnaireOut, WithdrawIn,
+    DeviceOut, EmaPromptOut, EmaScheduleIn, EnrollmentOut, ExperimentalPredictionOut, HealthConnectMetric,
+    HealthObservationOut, IdentityOut, ItemResponseOut, PageOut, ParticipantAccessIn, ParticipantCreateIn,
+    ParticipantOut, ParticipantSummary, PersonWeekFeatures, PredictionOut, QuestionnaireOut, WithdrawIn,
 )
-from app.services import crypto
+from app.services import crypto, experimental_predictions
 from app.services.audit import audit
 from app.services.ema import build_schedule
 from app.services.security import hash_password_async, new_enrollment_code, sha256_hex
@@ -271,6 +272,35 @@ async def prediction_history(
                                 .order_by(ModelPrediction.week_start.desc(), ModelPrediction.created_at.desc(),
                                           ModelPrediction.id.desc()).offset((page - 1) * size).limit(size))
     return PageOut(items=[PredictionOut.model_validate(row) for row in rows], total=total)
+
+
+@router.post("/{code}/predictions/estimate", response_model=ExperimentalPredictionOut)
+async def estimate_prediction(
+    code: str, response: Response,
+    staff: StaffUser = Depends(clinical), session: AsyncSession = Depends(get_session),
+) -> ExperimentalPredictionOut:
+    participant = await get_participant(session, code, lock=True)
+    if participant.status == "withdrawn":
+        raise HTTPException(409, "El participante se retiró del estudio.")
+    row = (await session.execute(text(
+        "SELECT * FROM analytics.v_person_week_features WHERE participant_code = :code "
+        "ORDER BY week_start DESC LIMIT 1"
+    ), {"code": participant.code})).mappings().first()
+    if row is None:
+        raise HTTPException(409, "Todavía no hay datos semanales para calcular una estimación.")
+    features = PersonWeekFeatures.model_validate(row)
+    try:
+        result = await run_in_threadpool(experimental_predictions.estimate, features)
+    except experimental_predictions.NoObservedIndicators:
+        raise HTTPException(409, "Todavía no hay indicadores registrados para calcular una estimación.") from None
+    except experimental_predictions.ModelUnavailable:
+        raise HTTPException(503, "El modelo experimental no está disponible.") from None
+
+    audit(session, staff.id, "predictions.estimate", "participant", participant.code,
+          week_start=features.week_start.isoformat())
+    await session.commit()
+    response.headers["Cache-Control"] = "no-store"
+    return result
 
 
 @router.get("/{code}/ema-schedule", response_model=PageOut[EmaPromptOut])

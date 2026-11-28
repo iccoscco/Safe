@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from app.services import experimental_predictions
 from scripts import ml_service_client as client_mod
 from scripts.entrenamiento_riesgo import (
     FEATURES_VECTOR, entrenar_y_guardar, generar_ground_truth, mascara_bypass, normalizar_columnas,
@@ -98,3 +99,37 @@ def test_ciclo_inferencia_contra_api(app_client, staff_tokens, enrolled, modelo_
     row = sql("SELECT mp.model_name, mp.risk_level, mp.score FROM core.model_predictions mp "
               "JOIN core.participants p ON p.id = mp.participant_id WHERE p.code = %s", code)
     assert row and row[0][0] == "random_forest" and row[0][1] in ("bajo", "moderado", "alto")
+
+
+def test_estimacion_experimental_integrada(app_client, staff_tokens, enrolled, modelo_entrenado, monkeypatch, sql):
+    from tests.test_api import blocks, lima_midnight, phq9
+
+    code, device, enrollment = enrolled
+    participant_id = enrollment["participant"]["id"]
+    history = f"/api/v1/participants/{code}/predictions"
+    path = f"{history}/estimate"
+    clinician = staff_tokens["clinician"]
+    monkeypatch.setattr(experimental_predictions, "MODEL_PATH", modelo_entrenado[0])
+
+    assert app_client.post(path, headers=staff_tokens["researcher"]).status_code == 403
+    assert app_client.post(path, headers=clinician).status_code == 409
+
+    day = lima_midnight(1)
+    assert app_client.post("/api/v1/ingest/sensors", headers=device, json={
+        "batch_id": new_id(), "observations": blocks("steps", "health_connect", day, 48, 50),
+    }).status_code == 202
+    assert app_client.post("/api/v1/questionnaires/responses", headers=device, json={
+        "client_response_id": new_id(), "instrument": "PHQ9", "context": "weekly",
+        "completed_at": (day + timedelta(hours=10)).isoformat(), "answers": phq9(0),
+    }).status_code == 201
+    before = sql("SELECT count(*) FROM core.alerts WHERE participant_id = %s", participant_id)
+
+    result = app_client.post(path, headers=clinician)
+    assert result.status_code == 200, result.text
+    assert result.headers["Cache-Control"] == "no-store"
+    data = result.json()
+    assert data["model_name"] == "random_forest" and data["training_data"] == "synthetic"
+    assert data["observed_indicators"] == 2 and data["total_indicators"] == 8
+    assert data["risk_level"] in ("bajo", "moderado", "alto") and 0 <= data["score"] <= 1
+    assert sql("SELECT count(*) FROM core.alerts WHERE participant_id = %s", participant_id) == before
+    assert app_client.get(history, headers=clinician).json()["total"] == 0
