@@ -58,7 +58,10 @@ import com.example.appgestin.controller.Page
 import com.example.appgestin.model.EmaPrompt
 import com.example.appgestin.model.ApiException
 import com.example.appgestin.model.CHAT_MESSAGE_LIMIT
+import com.example.appgestin.model.ChatHistoryPage
 import com.example.appgestin.model.ChatMessage
+import com.example.appgestin.model.ChatStatus
+import java.util.UUID
 import com.example.appgestin.model.HealthConnectCollector
 import com.example.appgestin.model.StudyRequestStatus
 import com.example.appgestin.model.Questionnaire
@@ -135,7 +138,11 @@ fun GstiView(state: AppState, controller: GstiController) {
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(pageScroll)
                     .padding(horizontal = 20.dp).padding(top = 10.dp, bottom = 22.dp)) {
                     if (chatOpen && mainPage) {
-                        ChatPage(controller, pageScroll) { chatOpen = false; controller.showResources() }
+                        ChatPage(
+                            controller, pageScroll, state.studyParticipant,
+                            onResources = { chatOpen = false; controller.showResources() },
+                            onStudyRequest = { chatOpen = false; controller.showStudyRequest() },
+                        )
                     } else when (state.page) {
                         Page.Login, Page.Register -> AccountPage(
                             creating = state.page == Page.Register,
@@ -461,32 +468,61 @@ private fun QuestionnairePage(q:Questionnaire?,busy:Boolean,error:String?,studyP
 }
 
 @Composable
-private fun ChatPage(controller: GstiController, pageScroll: ScrollState, onResources: () -> Unit) {
+private fun ChatPage(
+    controller: GstiController,
+    pageScroll: ScrollState,
+    studyParticipant: Boolean,
+    onResources: () -> Unit,
+    onStudyRequest: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
     var showInfo by remember { mutableStateOf(false) }
-    var accepted by remember { mutableStateOf(false) }
+    var showClear by remember { mutableStateOf(false) }
+    var accepted by remember(studyParticipant) { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
+    var draftId by remember { mutableStateOf<String?>(null) }
     var messages by remember { mutableStateOf(emptyList<ChatMessage>()) }
-    var available by remember { mutableStateOf<Boolean?>(null) }
+    var status by remember { mutableStateOf<ChatStatus?>(null) }
+    var generation by remember { mutableStateOf<String?>(null) }
+    var nextBefore by remember { mutableStateOf<Long?>(null) }
+    var historyBusy by remember { mutableStateOf(false) }
+    var scrollRequest by remember { mutableIntStateOf(0) }
+    var loadFailed by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     var sending by remember { mutableStateOf(false) }
     var showSupport by remember { mutableStateOf(false) }
+    var offerStudyRequest by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val available = status?.let { it.aiAvailable || it.supportAvailable } == true
+    val shareStudyAlerts = studyParticipant && status?.supportAvailable == true
+    val persistent = status?.historyAvailable == true
+
+    fun showHistory(page: ChatHistoryPage) {
+        messages = page.messages
+        generation = page.generation
+        nextBefore = page.nextBefore
+        showSupport = page.lastReply?.supportResources == true
+        offerStudyRequest = page.lastReply?.offerStudyRequest == true
+        scrollRequest++
+    }
 
     LaunchedEffect(refresh) {
-        available = null
+        status = null
+        generation = null
+        loadFailed = false
         error = null
         try {
-            available = controller.chatAvailable()
+            status = controller.chatStatus()
+            if (status?.historyAvailable == true) showHistory(controller.chatHistory())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = "No se pudo comprobar el estado del chat."
-            available = false
+            if (status == null) loadFailed = true
+            else error = "No se pudo abrir el historial del chat. Vuelve a intentarlo."
         }
     }
-    LaunchedEffect(messages.size) {
+    LaunchedEffect(scrollRequest) {
         if (messages.isNotEmpty()) pageScroll.animateScrollTo(pageScroll.maxValue)
     }
 
@@ -495,16 +531,51 @@ private fun ChatPage(controller: GstiController, pageScroll: ScrollState, onReso
             onDismissRequest = { showInfo = false },
             title = { Text("Chat de apoyo de Safe") },
             text = {
-                Text("Safe comparte tu mensaje y parte de la conversación reciente con un servicio externo de IA para responderte. " +
+                val alertNotice = if (shareStudyAlerts)
+                    " Si se detecta una señal de posible suicidio o autolesión, Safe guarda un aviso para el equipo del estudio " +
+                        "con tu código de participante, el motivo general y la fecha. La revisión puede demorar." else ""
+                val historyNotice = if (persistent)
+                    "Safe guarda tu conversación cifrada en tu cuenta. Puedes retomar el chat o borrar tu historial desde aquí."
+                else "La conversación se conserva en esta pantalla mientras el chat está abierto."
+                Text("Cuando la IA está disponible, Safe puede compartir tu mensaje y parte de la conversación reciente " +
+                    "con un servicio externo para responderte. " +
                     "Evita incluir nombres, datos de contacto o información que te identifique. " +
-                    "Safe no guarda el chat. Al salir de esta pantalla se borra la conversación de la app.")
+                    historyNotice + alertNotice)
             },
             confirmButton = {
-                TextButton(onClick = { if (available == true) accepted = true; showInfo = false }) {
-                    Text(if (accepted || available != true) "Entendido" else "Aceptar y continuar")
+                TextButton(onClick = { if (available) accepted = true; showInfo = false }) {
+                    Text(if (accepted || !available) "Entendido" else "Aceptar y continuar")
                 }
             },
-            dismissButton = { if (!accepted && available == true) TextButton(onClick = { showInfo = false }) { Text("Cancelar") } }
+            dismissButton = { if (!accepted && available) TextButton(onClick = { showInfo = false }) { Text("Cancelar") } }
+        )
+    }
+    if (showClear) {
+        AlertDialog(
+            onDismissRequest = { showClear = false },
+            title = { Text("Borrar el historial del chat") },
+            text = { Text("Se eliminará la conversación de tu cuenta en Safe. Esta acción es permanente.") },
+            dismissButton = { TextButton(onClick = { showClear = false }) { Text("Cancelar") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    showClear = false
+                    historyBusy = true
+                    error = null
+                    scope.launch {
+                        try {
+                            showHistory(controller.clearChatHistory())
+                            draft = ""
+                            draftId = null
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = "No se pudo borrar el historial. Vuelve a intentarlo."
+                        } finally {
+                            historyBusy = false
+                        }
+                    }
+                }) { Text("Borrar historial") }
+            },
         )
     }
     Heading("Chat de apoyo", "Apoyo general con IA. En una emergencia, busca ayuda inmediata.")
@@ -513,50 +584,107 @@ private fun ChatPage(controller: GstiController, pageScroll: ScrollState, onReso
         SoftAction("Cómo funciona", Modifier.weight(1f)) { showInfo = true }
     }
     Spacer(Modifier.height(18.dp))
-    if (available != true) {
-        Text(error ?: if (available == null) "Comprobando si el chat está disponible…"
-            else "El chat de apoyo todavía no está disponible.", color = muted)
-        if (available == false) TextButton(onClick = { refresh++ }) { Text("Volver a comprobar") }
+    if (!available) {
+        Text(when {
+            loadFailed -> "No se pudo comprobar el estado del chat."
+            status == null -> "Comprobando si el chat está disponible…"
+            else -> "El chat de apoyo todavía no está disponible."
+        }, color = muted)
+        if (loadFailed || status != null) TextButton(onClick = { refresh++ }) { Text("Volver a comprobar") }
         return
     }
-    if (!accepted) {
-        Text("Para conversar, primero revisa cómo se comparten tus mensajes.", color = muted)
-        Spacer(Modifier.height(14.dp))
-        MainButton("Empezar conversación") { showInfo = true }
+    if (status?.aiAvailable == false) {
+        Text("Por ahora, el chat solo puede ofrecer orientación básica si detecta una situación de riesgo.", color = muted)
+        Spacer(Modifier.height(12.dp))
+    }
+    if (persistent && generation == null) {
+        Text(error ?: "Cargando tu historial…", color = muted)
+        if (error != null) TextButton(onClick = { refresh++ }) { Text("Volver a cargar el historial") }
         return
     }
 
-    if (messages.isEmpty()) Bubble("Hola. ¿De qué te gustaría hablar hoy?", false)
+    val earlier = nextBefore
+    if (earlier != null) {
+        TextButton(enabled = !historyBusy && !sending, onClick = {
+            historyBusy = true
+            error = null
+            scope.launch {
+                try {
+                    val older = controller.chatHistory(earlier)
+                    if (older.generation == generation) {
+                        messages = older.messages + messages
+                        nextBefore = older.nextBefore
+                    } else {
+                        showHistory(controller.chatHistory())
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    error = "No se pudieron cargar los mensajes anteriores."
+                } finally {
+                    historyBusy = false
+                }
+            }
+        }) { Text("Cargar mensajes anteriores") }
+    }
+    if (persistent && messages.isNotEmpty()) {
+        TextButton(enabled = !historyBusy && !sending, onClick = { showClear = true }) { Text("Borrar historial") }
+    }
+    if (messages.isEmpty() && accepted) Bubble("Hola. ¿De qué te gustaría hablar hoy?", false)
     messages.forEach { Bubble(it.content, it.user) }
     if (showSupport) TextButton(onClick = onResources) { Text("Abrir recursos de ayuda") }
+    if (offerStudyRequest && !studyParticipant) {
+        TextButton(onClick = onStudyRequest) { Text("Solicitar participar en el estudio") }
+    }
+    if (persistent && !accepted) error?.let { Message(it) }
+    if (!accepted) {
+        Text("Antes de escribir, revisa cómo se guarda y se comparte tu conversación.", color = muted)
+        Spacer(Modifier.height(14.dp))
+        MainButton(if (messages.isEmpty()) "Empezar conversación" else "Continuar conversación",
+            enabled = !historyBusy) { showInfo = true }
+        return
+    }
 
     Glass(Modifier.fillMaxWidth()) {
         Column {
             OutlinedTextField(
                 value = draft,
-                onValueChange = { draft = it.take(CHAT_MESSAGE_LIMIT) },
-                enabled = !sending,
+                onValueChange = { draft = it.take(CHAT_MESSAGE_LIMIT); draftId = null },
+                enabled = !sending && !historyBusy,
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("Escribe un mensaje") },
                 maxLines = 4
             )
             error?.let { Message(it) }
             Spacer(Modifier.height(12.dp))
-            MainButton(if (sending) "Respondiendo…" else "Enviar", enabled = !sending && draft.isNotBlank()) {
+            MainButton(if (sending) "Respondiendo…" else "Enviar",
+                enabled = !sending && !historyBusy && draft.isNotBlank()) {
                 val pending = messages + ChatMessage(draft.trim(), user = true)
+                val id = draftId ?: UUID.randomUUID().toString().also { draftId = it }
                 keyboard?.hide()
                 sending = true
                 error = null
                 scope.launch {
                     try {
-                        val response = controller.sendChat(pending)
+                        val currentGeneration = generation
+                        val response = if (persistent && currentGeneration != null)
+                            controller.saveChatTurn(pending.last().content, id, currentGeneration, shareStudyAlerts)
+                        else controller.sendChat(pending, shareStudyAlerts)
                         messages = pending + ChatMessage(response.reply, user = false)
                         showSupport = response.supportResources
+                        offerStudyRequest = response.offerStudyRequest
                         draft = ""
+                        draftId = null
+                        scrollRequest++
+                        if (!response.saved) error = "Esta respuesta se mostró, pero no se pudo guardar en el historial."
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        error = if (e is ApiException && (e.status == 429 || e.status == 503)) e.message
+                        if (e is ApiException && e.status == 409 && persistent) {
+                            generation = null
+                            draftId = null
+                        }
+                        error = if (e is ApiException && e.status in setOf(409, 429, 503)) e.message
                             else "No se pudo enviar el mensaje. Intenta de nuevo o abre Recursos de ayuda."
                     } finally {
                         sending = false

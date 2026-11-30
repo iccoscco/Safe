@@ -571,15 +571,26 @@ class GstiController(context: Context, private val scope: CoroutineScope) {
     }
     fun showSettings() { state = state.copy(page = Page.Settings, error = null) }
 
-    suspend fun chatAvailable(): Boolean = withChatSession { api, token -> api.chatAvailable(token) }
+    suspend fun chatStatus() = withChatSession { api, token -> api.chatStatus(token) }
 
-    suspend fun sendChat(messages: List<ChatMessage>): ChatReply =
-        withChatSession { api, token -> api.sendChat(token, messages) }
+    suspend fun chatHistory(before: Long? = null) = withChatSession { api, token -> api.chatHistory(token, before) }
+
+    suspend fun clearChatHistory() = withChatSession { api, token -> api.clearChatHistory(token) }
+
+    suspend fun saveChatTurn(content: String, clientId: String, generation: String, shareStudyAlerts: Boolean) =
+        withChatSession { api, token ->
+            api.saveChatTurn(token, content, clientId, generation, shareStudyAlerts && state.studyParticipant)
+        }
+
+    suspend fun sendChat(messages: List<ChatMessage>, shareStudyAlerts: Boolean): ChatReply =
+        withChatSession { api, token -> api.sendChat(token, messages, shareStudyAlerts && state.studyParticipant) }
 
     private suspend fun <T> withChatSession(call: suspend (GstiApi, String) -> T): T {
         val current = checkNotNull(session) { "Inicia sesión para usar el chat." }
         try {
-            return call(GstiApi(current.server), current.token)
+            val result = call(GstiApi(current.server), current.token)
+            if (session != current) throw CancellationException("Cambió la sesión del chat")
+            return result
         } catch (e: ApiException) {
             if (session == current) loseAccess(e)
             throw e

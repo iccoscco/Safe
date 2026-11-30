@@ -20,9 +20,11 @@ docker compose exec api python -m scripts.create_admin --email tu@unsa.edu.pe --
 
 ## Chat de apoyo con DeepSeek
 
-En Render, abre el servicio `safe-api`, entra a **Environment** y agrega `DEEPSEEK_API_KEY` con el valor de tu clave. Elige **Save and deploy** cuando el código del chat ya esté desplegado. Para Docker local, coloca la clave en `Backend/.env` y recrea la API con `docker compose up -d api`. La clave queda en el servidor. Una clave vacía mantiene el chat desactivado.
+En Render, abre el servicio `safe-api`, entra a **Environment** y agrega `DEEPSEEK_API_KEY` con el valor de tu clave. Elige **Save and deploy** cuando el código del chat ya esté desplegado. Para Docker local, coloca la clave en `Backend/.env` y recrea la API con `docker compose up -d api`. La clave queda en el servidor. Con la clave vacía sigue disponible la orientación básica ante señales de riesgo.
 
-El chat envía a DeepSeek el texto escrito por el usuario y hasta cuatro intercambios recientes, después de que el usuario acepta. Safe no guarda la conversación en su base de datos ni adjunta el perfil, los cuestionarios o los datos de salud. El chat es para apoyo general y el equipo del estudio no recibe alertas desde esta conversación.
+La app guarda cada intercambio completado en el historial privado de la cuenta, cifrado con `IDENTITY_ENCRYPTION_KEY`. La persona puede reabrirlo desde Android o usar **Borrar historial**. El historial de una cuenta personal se conserva cuando el estudio aprueba su solicitud y la persona vuelve a entrar con esa cuenta. Las sesiones antiguas obtenidas por código de dispositivo conservan el modo temporal del chat.
+
+Tras la aceptación en Android, el chat puede enviar a DeepSeek el mensaje y hasta cuatro intercambios recientes para responder, sin adjuntar el perfil, los cuestionarios o los datos de salud. Safe guarda un aviso de prioridad alta cuando detecta una señal de posible suicidio o autolesión, existe una sesión de participante vigente y la app confirma que la persona aceptó el aviso de privacidad. El equipo autorizado lo revisa en **Alertas**, con la etiqueta **Chat de apoyo**. El aviso identifica al participante por código e incluye la fecha y el motivo general. Las cuentas del tablero no tienen acceso al historial. El chat ofrece recursos de ayuda inmediata a todas las cuentas.
 
 DeepSeek cobra por uso. El modelo predeterminado es `deepseek-flash`. `CHAT_REQUESTS_PER_ACCOUNT_PER_MINUTE` y `CHAT_REQUESTS_PER_DAY` limitan las llamadas a seis por cuenta por minuto y a cien para todo Safe por cada ventana de 24 horas, respectivamente.
 

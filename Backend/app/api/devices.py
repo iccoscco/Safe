@@ -48,6 +48,7 @@ async def register_device(
 async def issue_device_session(
     session: AsyncSession, p: Participant, body: DeviceMetadata, *, method: str,
     device: Device | None = None, installation_id: uuid.UUID | None = None,
+    chat_account_id: uuid.UUID | None = None,
 ) -> DeviceRegisterOut:
     """Create or rotate a device token while the caller holds the participant lock."""
     token = new_device_token()
@@ -62,6 +63,7 @@ async def issue_device_session(
         device.app_version = body.app_version
         device.installation_id = installation_id
         action = "device.login"
+    device.chat_account_id = chat_account_id
     await session.flush()
     audit(session, None, action, "participant", p.code, device_id=str(device.id), kind=body.kind, method=method)
     return DeviceRegisterOut(device_id=device.id, participant_code=p.code, device_token=token)

@@ -80,6 +80,9 @@ class Device(Base):
     model: Mapped[str | None] = mapped_column(Text)
     app_version: Mapped[str | None] = mapped_column(Text)
     installation_id: Mapped[uuid.UUID | None] = mapped_column(UUID)
+    chat_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("identity.app_accounts.id", ondelete="SET NULL"),
+    )
     token_hash: Mapped[str] = mapped_column(Text, unique=True)
     created_at: Mapped[datetime] = mapped_column(TS, server_default="now()")
     last_seen_at: Mapped[datetime | None] = mapped_column(TS)
@@ -288,6 +291,32 @@ class AppSession(Base):
     installation_id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True)
     token_hash: Mapped[str] = mapped_column(Text, unique=True)
     expires_at: Mapped[datetime] = mapped_column(TS)
+
+
+class ChatConversation(Base):
+    __tablename__ = "chat_conversations"
+    __table_args__ = {"schema": "identity"}
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, server_default="gen_random_uuid()")
+    account_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("identity.app_accounts.id", ondelete="CASCADE"), unique=True,
+    )
+    participant_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("core.participants.id", ondelete="CASCADE"), unique=True,
+    )
+    generation: Mapped[uuid.UUID] = mapped_column(UUID, server_default="gen_random_uuid()")
+
+
+class ChatTurn(Base):
+    __tablename__ = "chat_turns"
+    __table_args__ = {"schema": "identity"}
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("identity.chat_conversations.id", ondelete="CASCADE"),
+    )
+    client_id: Mapped[uuid.UUID] = mapped_column(UUID)
+    payload_enc: Mapped[bytes] = mapped_column(LargeBinary)
 
 
 class StudyRequest(Base):

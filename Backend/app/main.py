@@ -40,8 +40,9 @@ def create_app() -> FastAPI:
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
         path = request.url.path
-        if path in {f"{API_PREFIX}/mobile/chat", f"{API_PREFIX}/mobile/chat/"}:
-            return JSONResponse({"detail": "El mensaje o el historial del chat no es válido."}, status_code=422)
+        if path == f"{API_PREFIX}/mobile/chat" or path.startswith(f"{API_PREFIX}/mobile/chat/"):
+            return JSONResponse({"detail": "El mensaje o el historial del chat no es válido."}, status_code=422,
+                                headers={"Cache-Control": "no-store"})
         credential_post = request.method == "POST" and path in {
             f"{API_PREFIX}/auth/staff", f"{API_PREFIX}/auth/login", f"{API_PREFIX}/auth/google",
             f"{API_PREFIX}/devices/register", f"{API_PREFIX}/participants",

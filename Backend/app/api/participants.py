@@ -14,7 +14,7 @@ from app.catalog import INSTRUMENTS_BY_CODE
 from app.config import get_settings
 from app.db import get_session
 from app.models import (
-    Alert, Device, EmaPrompt, ItemResponse, ModelPrediction, Participant, ParticipantAccount, ParticipantIdentity,
+    Alert, ChatConversation, Device, EmaPrompt, ItemResponse, ModelPrediction, Participant, ParticipantAccount, ParticipantIdentity,
     QuestionnaireResponse, SensorObservation, StaffUser, StudyRequest,
 )
 from app.schemas import (
@@ -393,6 +393,7 @@ async def withdraw(
                                                       EmaPrompt.scheduled_at > now)
                               .values(status="cancelled"))
         if body.purge_identity:
+            await session.execute(delete(ChatConversation).where(ChatConversation.participant_id == p.id))
             await session.execute(delete(ParticipantIdentity).where(ParticipantIdentity.participant_id == p.id))
             await session.execute(delete(ParticipantAccount).where(ParticipantAccount.participant_id == p.id))
             await session.execute(delete(StudyRequest).where(StudyRequest.participant_id == p.id))

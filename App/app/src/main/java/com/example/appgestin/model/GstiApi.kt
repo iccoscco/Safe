@@ -27,7 +27,15 @@ data class StudyMetric(val code: String, val description: String, val unit: Stri
 enum class StudyRequestStatus { NONE, PENDING, APPROVED, DECLINED, WITHDRAWN }
 const val CHAT_MESSAGE_LIMIT = 1200
 data class ChatMessage(val content: String, val user: Boolean)
-data class ChatReply(val reply: String, val supportResources: Boolean)
+data class ChatStatus(val aiAvailable: Boolean, val supportAvailable: Boolean, val historyAvailable: Boolean)
+data class ChatReply(val reply: String, val supportResources: Boolean, val offerStudyRequest: Boolean,
+    val saved: Boolean = true)
+data class ChatHistoryPage(
+    val generation: String,
+    val messages: List<ChatMessage>,
+    val lastReply: ChatReply?,
+    val nextBefore: Long?,
+)
 
 class ApiException(val status: Int, message: String) : Exception(message)
 
@@ -65,18 +73,57 @@ class GstiApi(private val server: String) {
         exchange("GET", "/mobile/auth/me", token, null)
     }
 
-    suspend fun chatAvailable(token: String): Boolean =
-        request("GET", "/mobile/chat/status", token, readTimeoutMillis = 45_000).getBoolean("available")
+    suspend fun chatStatus(token: String): ChatStatus {
+        val result = request("GET", "/mobile/chat/status", token, readTimeoutMillis = 45_000)
+        return ChatStatus(result.getBoolean("available"), result.optBoolean("support_available"),
+            result.optBoolean("history_available"))
+    }
 
-    suspend fun sendChat(token: String, messages: List<ChatMessage>): ChatReply {
+    suspend fun sendChat(token: String, messages: List<ChatMessage>, shareStudyAlerts: Boolean): ChatReply {
         val history = JSONArray()
         for (message in messages.takeLast(9)) {
             history.put(JSONObject().put("role", if (message.user) "user" else "assistant")
                 .put("content", message.content))
         }
-        val result = request("POST", "/mobile/chat", token, JSONObject().put("messages", history),
+        val body = JSONObject().put("messages", history)
+        if (shareStudyAlerts) body.put("share_study_alerts", true)
+        val result = request("POST", "/mobile/chat", token, body,
             readTimeoutMillis = 60_000)
-        return ChatReply(result.getString("reply"), result.getBoolean("support_resources"))
+        return chatReply(result)
+    }
+
+    suspend fun chatHistory(token: String, before: Long? = null): ChatHistoryPage {
+        val path = if (before == null) "/mobile/chat/history" else "/mobile/chat/history?before=$before"
+        return parseChatHistory(request("GET", path, token, readTimeoutMillis = 45_000))
+    }
+
+    suspend fun clearChatHistory(token: String): ChatHistoryPage =
+        parseChatHistory(request("DELETE", "/mobile/chat/history", token, readTimeoutMillis = 45_000))
+
+    suspend fun saveChatTurn(token: String, content: String, clientId: String, generation: String,
+        shareStudyAlerts: Boolean): ChatReply {
+        val body = JSONObject().put("content", content).put("client_id", clientId)
+            .put("generation", generation).put("share_study_alerts", shareStudyAlerts)
+        return chatReply(request("POST", "/mobile/chat/turns", token, body, readTimeoutMillis = 60_000))
+    }
+
+    private fun chatReply(result: JSONObject) = ChatReply(
+        result.getString("reply"), result.getBoolean("support_resources"),
+        result.optBoolean("offer_study_request"), result.optBoolean("saved", true),
+    )
+
+    private fun parseChatHistory(result: JSONObject): ChatHistoryPage {
+        val turns = result.getJSONArray("turns")
+        val messages = buildList {
+            for (i in 0 until turns.length()) {
+                val turn = turns.getJSONObject(i)
+                add(ChatMessage(turn.getString("content"), user = true))
+                add(ChatMessage(turn.getString("reply"), user = false))
+            }
+        }
+        return ChatHistoryPage(result.getString("generation"), messages,
+            if (turns.length() == 0) null else chatReply(turns.getJSONObject(turns.length() - 1)),
+            if (result.isNull("next_before")) null else result.getLong("next_before"))
     }
 
     suspend fun studyRequest(token: String, contactEmail: String? = null): StudyRequestStatus {

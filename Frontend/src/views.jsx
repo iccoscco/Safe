@@ -184,6 +184,7 @@ export function AlertList({ api, revision, onChanged, onSelect }) {
         <div className="alert-body"><div className="alert-title">
           <button className="text-link" onClick={() => onSelect(alert.participant_code)}>{alert.participant_code}</button>
           <Badge tone={severity[alert.severity]?.tone}>{severity[alert.severity]?.label || alert.severity}</Badge>
+          {alert.source_type === 'chat' && <Badge>Chat de apoyo</Badge>}
           <Badge>{statuses[alert.status] || alert.status}</Badge></div>
           <p>{alert.detail?.action || alert.rule_code}</p><small>{alert.rule_code} · {dateTime(alert.created_at)}</small>
           {alert.resolution_note && <p className="resolution-note">{alert.resolution_note}</p>}

@@ -65,6 +65,7 @@ async def _start_study_session(
 async def _start_participant_device(
     session: AsyncSession, participant: Participant, body: MobileInstallationIn,
     previous_device: HTTPAuthorizationCredentials | None, *, method: str,
+    chat_account_id: uuid.UUID | None = None,
 ) -> DeviceRegisterOut:
     if body.pending_participant_code and body.pending_participant_code != participant.code:
         raise HTTPException(status.HTTP_409_CONFLICT,
@@ -83,7 +84,7 @@ async def _start_participant_device(
 
     try:
         result = await issue_device_session(session, participant, body, method=method, device=device,
-                                            installation_id=body.installation_id)
+                                            installation_id=body.installation_id, chat_account_id=chat_account_id)
         await session.commit()
     except IntegrityError:
         await session.rollback()
@@ -114,7 +115,8 @@ async def _resume_personal_account(
         .with_for_update(of=Participant)
     )
     if participant is not None:
-        return await _start_participant_device(session, participant, body, previous_device, method=method)
+        return await _start_participant_device(session, participant, body, previous_device, method=method,
+                                               chat_account_id=account_id)
     return await _start_app_session(session, account_id, body.installation_id)
 
 
