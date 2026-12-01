@@ -110,8 +110,9 @@ def test_chat_sends_support_guidance_and_conversation_for_both_session_types(app
         assert all(code in guidance for code in ("PHQ-9", "GAD-7", "ULS-6", "C-SSRS"))
         assert body["messages"][1:] == chat["messages"]
         assert body["response_format"] == {"type": "json_object"}
+        assert body["tool_choice"] == "none"
         assert "me voy a desvivir" in guidance
-        assert set(body) == {"model", "messages", "thinking", "safety_check", "max_tokens", "stream",
+        assert set(body) == {"model", "messages", "thinking", "safety_check", "tool_choice", "max_tokens", "stream",
                              "response_format"}
 
 
@@ -139,7 +140,7 @@ def test_chat_limits_account_and_total_api_calls(app_client, monkeypatch, mock_d
     assert len(calls) == 2
 
 
-def test_chat_handles_filtered_and_unavailable_provider(app_client, mock_deepseek):
+def test_chat_handles_filtered_and_unavailable_provider(app_client, mock_deepseek, caplog):
     _, responses = mock_deepseek
     headers = app_headers(app_client)
     responses.append(httpx.Response(200, json={"choices": [{"finish_reason": "content_filter"}]}))
@@ -147,13 +148,20 @@ def test_chat_handles_filtered_and_unavailable_provider(app_client, mock_deepsee
     assert filtered.status_code == 200
     assert filtered.json()["support_resources"] is True
     assert "cómo te sientes ahora" in filtered.json()["reply"]
-    responses.append(httpx.Response(400, json={"error": {"message": "Content Exists Risk"}}))
+    responses.append(httpx.Response(400, json={"error": {"message": "content exists risk"}}))
     filtered_input = app_client.post(CHAT, headers=headers, json=MESSAGE)
     assert filtered_input.status_code == 200 and filtered_input.json()["support_resources"]
-    responses.append(httpx.Response(402, json={"error": "private-provider-error"}))
-    failed = app_client.post(CHAT, headers=headers, json=MESSAGE)
-    assert failed.status_code == 503
-    assert "private-provider-error" not in failed.text
+    responses.append(httpx.Response(400, json={"error": {"message": "Invalid tool_choice: private-provider-error"}}))
+    history = app_client.get(f"{CHAT}/history", headers=headers).json()
+    failed = app_client.post(f"{CHAT}/turns", headers=headers, json={
+        "content": MESSAGE["messages"][0]["content"], "client_id": str(uuid.uuid4()),
+        "generation": history["generation"],
+    })
+    assert failed.status_code == 200
+    assert failed.json()["support_resources"] and failed.json()["saved"]
+    assert "dificultades" in failed.json()["reply"]
+    assert "tool_choice" in caplog.text
+    assert "private-provider-error" not in failed.text + caplog.text
 
 
 @pytest.mark.parametrize(("message", "signal"), [

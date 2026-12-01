@@ -215,7 +215,11 @@ async def reply_to_messages(
     except support_chat.ChatUnavailable:
         if risk == "unclear":
             return clarification
-        raise HTTPException(503, "El chat no pudo responder. Intenta más tarde o abre Recursos de ayuda.") from None
+        return ChatReply(
+            reply="Gracias por escribir. Safe tiene dificultades para generar una respuesta en este momento. "
+                  "Puedes volver a intentar más tarde o abrir Recursos de ayuda si necesitas hablar con alguien.",
+            support_resources=True,
+        )
     if screened.risk == "self_risk":
         return await urgent_reply(subject, share_study_alerts)
     if screened.risk == "unclear":

@@ -124,6 +124,7 @@ async def complete(messages: list[dict[str, str]], *, api_key: str, model: str) 
         "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *messages],
         "thinking": {"type": "disabled"},
         "safety_check": {"level": "high"},
+        "tool_choice": "none",
         "response_format": {"type": "json_object"},
         "max_tokens": 480,
         "stream": False,
@@ -138,9 +139,20 @@ async def complete(messages: list[dict[str, str]], *, api_key: str, model: str) 
                 raise ContentFiltered()
             content = choice["message"]["content"]
     except httpx.HTTPStatusError as exc:
-        if exc.response.status_code == 400 and "Content Exists Risk" in exc.response.text:
-            raise ContentFiltered() from None
-        log.warning("DeepSeek respondió con HTTP %s", exc.response.status_code)
+        status = exc.response.status_code
+        if status in (400, 422):
+            detail = exc.response.text.casefold()
+            if "content exists risk" in detail or "content_filter" in detail:
+                raise ContentFiltered() from None
+            fields = [
+                field for field in ("model", "messages", "thinking", "safety_check", "tool_choice",
+                                    "response_format", "max_tokens")
+                if field in detail
+            ]
+            # El proveedor puede incluir texto de la conversación en el error.
+            log.warning("DeepSeek respondió con HTTP %s (campos: %s)", status, ", ".join(fields) or "sin identificar")
+        else:
+            log.warning("DeepSeek respondió con HTTP %s", status)
         raise ChatUnavailable() from None
     except (TimeoutError, httpx.RequestError, ValueError, KeyError, IndexError, TypeError):
         log.warning("No se recibió una respuesta utilizable de DeepSeek")
